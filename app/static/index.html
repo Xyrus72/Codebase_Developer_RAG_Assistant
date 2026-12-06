@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Codebase RAG Assistant</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">Codebase RAG Assistant</div>
+  <nav>
+    <button class="tab active" data-tab="ask">Ask</button>
+    <button class="tab" data-tab="locate">Find implementation</button>
+    <button class="tab" data-tab="repos">Repositories</button>
+    <button class="tab" data-tab="dash">Evaluation</button>
+  </nav>
+  <div class="repo-pick">
+    <label for="repo">Repository</label>
+    <select id="repo"></select>
+  </div>
+</header>
+
+<main>
+  <!-- Ask -->
+  <section id="ask" class="panel active">
+    <form id="ask-form" class="card">
+      <textarea id="question" rows="2" placeholder="e.g. How does borrowing a book work and what limits apply?"></textarea>
+      <div class="row">
+        <label>Retrieval
+          <select id="mode">
+            <option value="hybrid_rerank">Hybrid + rerank</option>
+            <option value="hybrid">Hybrid (BM25 + vector)</option>
+            <option value="vector">Vector only</option>
+            <option value="bm25">BM25 only</option>
+          </select>
+        </label>
+        <label>Language <select id="f-lang"><option value="">Any</option></select></label>
+        <label>Symbol type
+          <select id="f-type">
+            <option value="">Any</option><option>function</option><option>method</option><option>class</option>
+            <option>module</option><option value="doc_section">doc section</option><option>block</option>
+          </select>
+        </label>
+        <label>Path <input id="f-path" placeholder="e.g. bookshelf/*"></label>
+        <button type="submit" class="primary">Ask</button>
+      </div>
+      <div class="examples" id="examples"></div>
+    </form>
+    <div id="ask-out"></div>
+  </section>
+
+  <!-- Locate -->
+  <section id="locate" class="panel">
+    <form id="locate-form" class="card">
+      <div class="row">
+        <input id="locate-q" class="grow" placeholder="Where is token verification implemented?">
+        <button type="submit" class="primary">Search</button>
+      </div>
+      <p class="hint">Exact symbol-name matches come first, followed by semantically similar code. Documentation is excluded.</p>
+    </form>
+    <div id="locate-out"></div>
+  </section>
+
+  <!-- Repos -->
+  <section id="repos" class="panel">
+    <form id="import-form" class="card">
+      <h3>Import a repository</h3>
+      <div class="row">
+        <input id="import-src" class="grow" placeholder="https://github.com/user/repo  or  a local folder path">
+        <input id="import-name" placeholder="name (optional)">
+        <button type="submit" class="primary">Import and index</button>
+      </div>
+      <p class="hint">Local folders must be inside the allowed roots (project folder and your home folder by default).
+        Secrets are redacted and files such as <code>.env</code> or <code>*.pem</code> are skipped before indexing.
+        Code is parsed, never executed.</p>
+      <div id="import-msg"></div>
+    </form>
+    <div id="repo-list"></div>
+  </section>
+
+  <!-- Dashboard -->
+  <section id="dash" class="panel">
+    <div id="dash-out"></div>
+  </section>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,2069 @@
+{
+  "generated_at": "2026-11-19 12:08",
+  "repo": "sample_repo",
+  "n_questions": 26,
+  "embed_model": "sentence-transformers/all-MiniLM-L6-v2",
+  "rerank_model": "cross-encoder/ms-marco-MiniLM-L-6-v2",
+  "index": {
+    "files_indexed": 17,
+    "chunks": 94
+  },
+  "modes": [
+    {
+      "mode": "vector",
+      "metrics": {
+        "recall@1": 0.5769,
+        "recall@3": 0.8462,
+        "recall@5": 0.9231,
+        "recall@10": 0.9615,
+        "mrr@10": 0.717,
+        "file_recall@5": 0.9615
+      },
+      "by_category": {
+        "api": {
+          "recall@1": 0.5,
+          "recall@3": 0.75,
+          "recall@5": 0.75,
+          "recall@10": 1.0,
+          "mrr@10": 0.6607,
+          "file_recall@5": 1.0
+        },
+        "architecture": {
+          "recall@1": 1.0,
+          "recall@3": 1.0,
+          "recall@5": 1.0,
+          "recall@10": 1.0,
+          "mrr@10": 1.0,
+          "file_recall@5": 1.0
+        },
+        "configuration": {
+          "recall@1": 0.5,
+          "recall@3": 1.0,
+          "recall@5": 1.0,
+          "recall@10": 1.0,
+          "mrr@10": 0.6667,
+          "file_recall@5": 1.0
+        },
+        "frontend": {
+          "recall@1": 0.0,
+          "recall@3": 0.5,
+          "recall@5": 0.5,
+          "recall@10": 0.5,
+          "mrr@10": 0.25,
+          "file_recall@5": 0.5
+        },
+        "implementation": {
+          "recall@1": 0.4545,
+          "recall@3": 0.8182,
+          "recall@5": 1.0,
+          "recall@10": 1.0,
+          "mrr@10": 0.6515,
+          "file_recall@5": 1.0
+        },
+        "tests": {
+          "recall@1": 1.0,
+          "recall@3": 1.0,
+          "recall@5": 1.0,
+          "recall@10": 1.0,
+          "mrr@10": 1.0,
+          "file_recall@5": 1.0
+        },
+        "where-is": {
+          "recall@1": 1.0,
+          "recall@3": 1.0,
+          "recall@5": 1.0,
+          "recall@10": 1.0,
+          "mrr@10": 1.0,
+          "file_recall@5": 1.0
+        }
+      },
+      "avg_latency_ms": 6.5,
+      "per_question": [
+        {
+          "id": "q01",
+          "category": "implementation",
+          "question": "How does borrowing a book work and what limits are enforced?",
+          "rank": 3,
+          "top3": [
+            "README.md::Lending rules (summary)",
+            "docs/api.md::`POST /loans` (auth)",
+            "bookshelf/loans.py::LoanService.checkout_book"
+          ],
+          "recall@1": 0,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 0.3333333333333333,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q02",
+          "category": "implementation",
+          "question": "How is the late fee computed for an overdue return?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/loans.py::calculate_late_fee",
+            "bookshelf/notifications.py::build_reminder",
+            "bookshelf/loans.py::LoanService.return_book"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q03",
+          "category": "implementation",
+          "question": "What happens when a member tries to extend a loan that is already late?",
+          "rank": 4,
+          "top3": [
+            "README.md::Lending rules (summary)",
+            "docs/api.md::`POST /loans/<loan_id>/renew` (auth)",
+            "bookshelf/loans.py::LoanService.checkout_book"
+          ],
+          "recall@1": 0,
+          "recall@3": 0,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 0.25,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q04",
+          "category": "implementation",
+          "question": "How are user passwords hashed and stored?",
+          "rank": 2,
+          "top3": [
+            "docs/architecture.md::Authentication",
+            "bookshelf/auth.py::hash_password",
+            "bookshelf/auth.py::verify_password"
+          ],
+          "recall@1": 0,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 0.5,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q05",
+          "category": "implementation",
+          "question": "How is a login password checked against the stored hash?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/auth.py::verify_password",
+            "docs/architecture.md::Authentication",
+            "bookshelf/auth.py::hash_password"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q06",
+          "category": "implementation",
+          "question": "How are session tokens signed and validated, and when do they expire?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/auth.py::create_token",
+            "bookshelf/auth.py::verify_token",
+            "docs/architecture.md::Authentication"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q07",
+          "category": "implementation",
+          "question": "How does catalogue search rank results?",
+          "rank": 3,
+          "top3": [
+            "docs/api.md::`GET /books?q=<query>`",
+            "bookshelf/search.py::search.py",
+            "bookshelf/search.py::score_book"
+          ],
+          "recall@1": 0,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 0.3333333333333333,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q08",
+          "category": "implementation",
+          "question": "How is the data written to disk without corrupting the file if the process crashes?",
+          "rank": 2,
+          "top3": [
+            "docs/architecture.md::Layers",
+            "bookshelf/storage.py::JsonStore.save",
+            "bookshelf/config.py::Settings"
+          ],
+          "recall@1": 0,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 0.5,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q09",
+          "category": "implementation",
+          "question": "How are dates restored when the JSON file is read back?",
+          "rank": 4,
+          "top3": [
+            "bookshelf/storage.py::JsonStore.save",
+            "bookshelf/storage.py::storage.py",
+            "bookshelf/storage.py::JsonStore"
+          ],
+          "recall@1": 0,
+          "recall@3": 0,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 0.25,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q10",
+          "category": "implementation",
+          "question": "Who gets e-mailed about books that were not returned on time?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/notifications.py::send_overdue_reminders",
+            "bookshelf/notifications.py::notifications.py",
+            "bookshelf/storage.py::Repository.find_member_by_email"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q11",
+          "category": "implementation",
+          "question": "How is the number of days a loan is overdue calculated?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/models.py::Loan.days_overdue",
+            "README.md::Lending rules (summary)",
+            "bookshelf/loans.py::calculate_late_fee"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q12",
+          "category": "api",
+          "question": "Which code rejects requests that have no valid bearer token?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/api.py::require_auth",
+            "docs/api.md::HTTP API",
+            "docs/api.md::`POST /login`"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q13",
+          "category": "api",
+          "question": "How does the router match a URL to a handler and extract path parameters?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/api.py::Router.route",
+            "bookshelf/api.py::Router.dispatch",
+            "bookshelf/api.py::Router"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q14",
+          "category": "api",
+          "question": "Which HTTP status codes can the checkout endpoint return?",
+          "rank": 7,
+          "top3": [
+            "docs/api.md::HTTP API",
+            "bookshelf/api.py::Handler",
+            "docs/api.md::`POST /login`"
+          ],
+          "recall@1": 0,
+          "recall@3": 0,
+          "recall@5": 0,
+          "recall@10": 1,
+          "mrr@10": 0.14285714285714285,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q15",
+          "category": "api",
+          "question": "What does the login endpoint return?",
+          "rank": 2,
+          "top3": [
+            "docs/architecture.md::Authentication",
+            "docs/api.md::`POST /login`",
+            "bookshelf/api.py::handle_login"
+          ],
+          "recall@1": 0,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 0.5,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q16",
+          "category": "configuration",
+          "question": "Which environment variables configure the server?",
+          "rank": 3,
+          "top3": [
+            "README.md::Running",
+            "bookshelf/config.py::config.py",
+            "bookshelf/config.py::load_settings"
+          ],
+          "recall@1": 0,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 0.3333333333333333,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q17",
+          "category": "configuration",
+          "question": "What is the maximum number of books a member can hold at once?",
+          "rank": 1,
+          "top3": [
+            "README.md::Lending rules (summary)",
+            "bookshelf/storage.py::Repository",
+            "bookshelf/loans.py::LoanService.checkout_book"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q18",
+          "category": "architecture",
+          "question": "What are the layers of the application and what does each one do?",
+          "rank": 1,
+          "top3": [
+            "docs/architecture.md::Layers",
+            "docs/architecture.md::Authentication",
+            "docs/architecture.md::Bookshelf architecture"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q19",
+          "category": "architecture",
+          "question": "Walk me through the request flow when someone borrows a book.",
+          "rank": 1,
+          "top3": [
+            "docs/architecture.md::Request flow for borrowing a book",
+            "README.md::Bookshelf",
+            "bookshelf/api.py::handle_checkout"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q20",
+          "category": "architecture",
+          "question": "What third-party dependencies does the project need?",
+          "rank": 1,
+          "top3": [
+            "docs/architecture.md::Dependencies",
+            "bookshelf/__init__.py::__init__.py",
+            "bookshelf/loans.py::LoanService.__init__"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q21",
+          "category": "frontend",
+          "question": "Which JavaScript function sends the borrow request from the browser?",
+          "rank": 2,
+          "top3": [
+            "docs/architecture.md::Request flow for borrowing a book",
+            "web/app.js::borrowBook",
+            "docs/api.md::`POST /loans/<loan_id>/return` (auth)"
+          ],
+          "recall@1": 0,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 0.5,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q22",
+          "category": "frontend",
+          "question": "How are search results displayed in the web page?",
+          "rank": null,
+          "top3": [
+            "docs/api.md::`GET /books?q=<query>`",
+            "bookshelf/api.py::handle_search",
+            "bookshelf/search.py::search.py"
+          ],
+          "recall@1": 0,
+          "recall@3": 0,
+          "recall@5": 0,
+          "recall@10": 0,
+          "mrr@10": 0.0,
+          "file_recall@5": 0
+        },
+        {
+          "id": "q23",
+          "category": "where-is",
+          "question": "Where is verify_token implemented?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/auth.py::verify_token",
+            "docs/architecture.md::Authentication",
+            "bookshelf/auth.py::create_token"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q24",
+          "category": "where-is",
+          "question": "Where is the overdue loans list built?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/loans.py::LoanService.overdue_loans",
+            "docs/api.md::`POST /loans/<loan_id>/renew` (auth)",
+            "README.md::Lending rules (summary)"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q25",
+          "category": "where-is",
+          "question": "Where is the member looked up by e-mail address?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/storage.py::Repository.find_member_by_email",
+            "bookshelf/api.py::handle_login",
+            "bookshelf/notifications.py::EmailNotifier.__init__"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q26",
+          "category": "tests",
+          "question": "Is there a test that checks the loan limit?",
+          "rank": 1,
+          "top3": [
+            "tests/test_loans.py::test_loan_limit",
+            "README.md::Lending rules (summary)",
+            "tests/test_loans.py::test_late_fee_is_capped"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        }
+      ]
+    },
+    {
+      "mode": "bm25",
+      "metrics": {
+        "recall@1": 0.5385,
+        "recall@3": 0.6154,
+        "recall@5": 0.6923,
+        "recall@10": 0.8846,
+        "mrr@10": 0.6177,
+        "file_recall@5": 0.9615
+      },
+      "by_category": {
+        "api": {
+          "recall@1": 0.5,
+          "recall@3": 0.75,
+          "recall@5": 0.75,
+          "recall@10": 1.0,
+          "mrr@10": 0.65,
+          "file_recall@5": 1.0
+        },
+        "architecture": {
+          "recall@1": 1.0,
+          "recall@3": 1.0,
+          "recall@5": 1.0,
+          "recall@10": 1.0,
+          "mrr@10": 1.0,
+          "file_recall@5": 1.0
+        },
+        "configuration": {
+          "recall@1": 0.5,
+          "recall@3": 1.0,
+          "recall@5": 1.0,
+          "recall@10": 1.0,
+          "mrr@10": 0.75,
+          "file_recall@5": 1.0
+        },
+        "frontend": {
+          "recall@1": 0.0,
+          "recall@3": 0.0,
+          "recall@5": 0.0,
+          "recall@10": 0.5,
+          "mrr@10": 0.0714,
+          "file_recall@5": 1.0
+        },
+        "implementation": {
+          "recall@1": 0.3636,
+          "recall@3": 0.3636,
+          "recall@5": 0.5455,
+          "recall@10": 0.8182,
+          "mrr@10": 0.4379,
+          "file_recall@5": 0.9091
+        },
+        "tests": {
+          "recall@1": 1.0,
+          "recall@3": 1.0,
+          "recall@5": 1.0,
+          "recall@10": 1.0,
+          "mrr@10": 1.0,
+          "file_recall@5": 1.0
+        },
+        "where-is": {
+          "recall@1": 1.0,
+          "recall@3": 1.0,
+          "recall@5": 1.0,
+          "recall@10": 1.0,
+          "mrr@10": 1.0,
+          "file_recall@5": 1.0
+        }
+      },
+      "avg_latency_ms": 0.2,
+      "per_question": [
+        {
+          "id": "q01",
+          "category": "implementation",
+          "question": "How does borrowing a book work and what limits are enforced?",
+          "rank": 5,
+          "top3": [
+            "docs/architecture.md::Request flow for borrowing a book",
+            "docs/architecture.md::Layers",
+            "docs/api.md::`POST /loans` (auth)"
+          ],
+          "recall@1": 0,
+          "recall@3": 0,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 0.2,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q02",
+          "category": "implementation",
+          "question": "How is the late fee computed for an overdue return?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/loans.py::calculate_late_fee",
+            "bookshelf/notifications.py::build_reminder",
+            "tests/test_loans.py::test_late_fee_is_capped"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q03",
+          "category": "implementation",
+          "question": "What happens when a member tries to extend a loan that is already late?",
+          "rank": null,
+          "top3": [
+            "bookshelf/loans.py::LoanLimitError",
+            "docs/api.md::`POST /loans/<loan_id>/renew` (auth)",
+            "bookshelf/loans.py::BookUnavailableError"
+          ],
+          "recall@1": 0,
+          "recall@3": 0,
+          "recall@5": 0,
+          "recall@10": 0,
+          "mrr@10": 0.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q04",
+          "category": "implementation",
+          "question": "How are user passwords hashed and stored?",
+          "rank": 4,
+          "top3": [
+            "bookshelf/auth.py::verify_password",
+            "docs/architecture.md::Authentication",
+            "docs/CONTRIBUTING.md::Code style"
+          ],
+          "recall@1": 0,
+          "recall@3": 0,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 0.25,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q05",
+          "category": "implementation",
+          "question": "How is a login password checked against the stored hash?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/auth.py::verify_password",
+            "bookshelf/api.py::handle_login",
+            "web/app.js::login"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q06",
+          "category": "implementation",
+          "question": "How are session tokens signed and validated, and when do they expire?",
+          "rank": 6,
+          "top3": [
+            "bookshelf/auth.py::auth.py",
+            "bookshelf/config.py::load_settings",
+            "README.md::Layout"
+          ],
+          "recall@1": 0,
+          "recall@3": 0,
+          "recall@5": 0,
+          "recall@10": 1,
+          "mrr@10": 0.16666666666666666,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q07",
+          "category": "implementation",
+          "question": "How does catalogue search rank results?",
+          "rank": 10,
+          "top3": [
+            "bookshelf/api.py::handle_search",
+            "docs/api.md::`GET /books?q=<query>`",
+            "bookshelf/search.py::search.py"
+          ],
+          "recall@1": 0,
+          "recall@3": 0,
+          "recall@5": 0,
+          "recall@10": 1,
+          "mrr@10": 0.1,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q08",
+          "category": "implementation",
+          "question": "How is the data written to disk without corrupting the file if the process crashes?",
+          "rank": null,
+          "top3": [
+            "bookshelf/config.py::load_settings",
+            "web/app.js::fetchBooks",
+            "bookshelf/api.py::Handler._handle"
+          ],
+          "recall@1": 0,
+          "recall@3": 0,
+          "recall@5": 0,
+          "recall@10": 0,
+          "mrr@10": 0.0,
+          "file_recall@5": 0
+        },
+        {
+          "id": "q09",
+          "category": "implementation",
+          "question": "How are dates restored when the JSON file is read back?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/storage.py::JsonStore.load",
+            "bookshelf/loans.py::LoanService.renew_loan",
+            "bookshelf/config.py::config.py"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q10",
+          "category": "implementation",
+          "question": "Who gets e-mailed about books that were not returned on time?",
+          "rank": 10,
+          "top3": [
+            "bookshelf/models.py::Loan.is_active",
+            "bookshelf/storage.py::Repository.active_loans_for",
+            "bookshelf/api.py::handle_login"
+          ],
+          "recall@1": 0,
+          "recall@3": 0,
+          "recall@5": 0,
+          "recall@10": 1,
+          "mrr@10": 0.1,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q11",
+          "category": "implementation",
+          "question": "How is the number of days a loan is overdue calculated?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/models.py::Loan.days_overdue",
+            "bookshelf/notifications.py::build_reminder",
+            "bookshelf/loans.py::calculate_late_fee"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q12",
+          "category": "api",
+          "question": "Which code rejects requests that have no valid bearer token?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/api.py::require_auth",
+            "bookshelf/auth.py::verify_token",
+            "docs/CONTRIBUTING.md::Code style"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q13",
+          "category": "api",
+          "question": "How does the router match a URL to a handler and extract path parameters?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/api.py::Router.dispatch",
+            "bookshelf/api.py::Router.route",
+            "bookshelf/api.py::Router"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q14",
+          "category": "api",
+          "question": "Which HTTP status codes can the checkout endpoint return?",
+          "rank": 10,
+          "top3": [
+            "docs/api.md::HTTP API",
+            "bookshelf/api.py::Handler._handle",
+            "docs/CONTRIBUTING.md::Code style"
+          ],
+          "recall@1": 0,
+          "recall@3": 0,
+          "recall@5": 0,
+          "recall@10": 1,
+          "mrr@10": 0.1,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q15",
+          "category": "api",
+          "question": "What does the login endpoint return?",
+          "rank": 2,
+          "top3": [
+            "web/app.js::login",
+            "docs/api.md::`POST /login`",
+            "docs/api.md::HTTP API"
+          ],
+          "recall@1": 0,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 0.5,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q16",
+          "category": "configuration",
+          "question": "Which environment variables configure the server?",
+          "rank": 2,
+          "top3": [
+            "bookshelf/config.py::config.py",
+            "bookshelf/config.py::load_settings",
+            "README.md::Layout"
+          ],
+          "recall@1": 0,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 0.5,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q17",
+          "category": "configuration",
+          "question": "What is the maximum number of books a member can hold at once?",
+          "rank": 1,
+          "top3": [
+            "README.md::Lending rules (summary)",
+            "bookshelf/storage.py::Repository",
+            "web/app.js::borrowBook"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q18",
+          "category": "architecture",
+          "question": "What are the layers of the application and what does each one do?",
+          "rank": 1,
+          "top3": [
+            "docs/architecture.md::Layers",
+            "bookshelf/config.py::config.py",
+            "bookshelf/notifications.py::build_reminder"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q19",
+          "category": "architecture",
+          "question": "Walk me through the request flow when someone borrows a book.",
+          "rank": 1,
+          "top3": [
+            "docs/architecture.md::Request flow for borrowing a book",
+            "docs/api.md::`POST /loans` (auth)",
+            "bookshelf/notifications.py::EmailNotifier"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q20",
+          "category": "architecture",
+          "question": "What third-party dependencies does the project need?",
+          "rank": 1,
+          "top3": [
+            "docs/architecture.md::Dependencies",
+            "docs/api.md::HTTP API",
+            "docs/CONTRIBUTING.md::Contributing"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q21",
+          "category": "frontend",
+          "question": "Which JavaScript function sends the borrow request from the browser?",
+          "rank": 7,
+          "top3": [
+            "bookshelf/notifications.py::EmailNotifier",
+            "docs/architecture.md::Request flow for borrowing a book",
+            "web/app.js::app.js"
+          ],
+          "recall@1": 0,
+          "recall@3": 0,
+          "recall@5": 0,
+          "recall@10": 1,
+          "mrr@10": 0.14285714285714285,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q22",
+          "category": "frontend",
+          "question": "How are search results displayed in the web page?",
+          "rank": null,
+          "top3": [
+            "bookshelf/api.py::handle_search",
+            "web/app.js::borrowBook",
+            "README.md::Layout"
+          ],
+          "recall@1": 0,
+          "recall@3": 0,
+          "recall@5": 0,
+          "recall@10": 0,
+          "mrr@10": 0.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q23",
+          "category": "where-is",
+          "question": "Where is verify_token implemented?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/auth.py::verify_token",
+            "bookshelf/api.py::require_auth",
+            "docs/architecture.md::Request flow for borrowing a book"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q24",
+          "category": "where-is",
+          "question": "Where is the overdue loans list built?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/loans.py::LoanService.overdue_loans",
+            "bookshelf/notifications.py::notifications.py",
+            "bookshelf/notifications.py::send_overdue_reminders"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q25",
+          "category": "where-is",
+          "question": "Where is the member looked up by e-mail address?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/storage.py::Repository.find_member_by_email",
+            "bookshelf/notifications.py::send_overdue_reminders",
+            "bookshelf/api.py::handle_login"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q26",
+          "category": "tests",
+          "question": "Is there a test that checks the loan limit?",
+          "rank": 1,
+          "top3": [
+            "tests/test_loans.py::test_loan_limit",
+            "tests/test_loans.py::test_loans.py",
+            "docs/architecture.md::Request flow for borrowing a book"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        }
+      ]
+    },
+    {
+      "mode": "hybrid",
+      "metrics": {
+        "recall@1": 0.6154,
+        "recall@3": 0.8077,
+        "recall@5": 0.8462,
+        "recall@10": 0.9231,
+        "mrr@10": 0.7138,
+        "file_recall@5": 1.0
+      },
+      "by_category": {
+        "api": {
+          "recall@1": 0.75,
+          "recall@3": 0.75,
+          "recall@5": 0.75,
+          "recall@10": 1.0,
+          "mrr@10": 0.7857,
+          "file_recall@5": 1.0
+        },
+        "architecture": {
+          "recall@1": 1.0,
+          "recall@3": 1.0,
+          "recall@5": 1.0,
+          "recall@10": 1.0,
+          "mrr@10": 1.0,
+          "file_recall@5": 1.0
+        },
+        "configuration": {
+          "recall@1": 0.5,
+          "recall@3": 1.0,
+          "recall@5": 1.0,
+          "recall@10": 1.0,
+          "mrr@10": 0.75,
+          "file_recall@5": 1.0
+        },
+        "frontend": {
+          "recall@1": 0.0,
+          "recall@3": 0.5,
+          "recall@5": 0.5,
+          "recall@10": 0.5,
+          "mrr@10": 0.25,
+          "file_recall@5": 1.0
+        },
+        "implementation": {
+          "recall@1": 0.4545,
+          "recall@3": 0.7273,
+          "recall@5": 0.8182,
+          "recall@10": 0.9091,
+          "mrr@10": 0.5833,
+          "file_recall@5": 1.0
+        },
+        "tests": {
+          "recall@1": 1.0,
+          "recall@3": 1.0,
+          "recall@5": 1.0,
+          "recall@10": 1.0,
+          "mrr@10": 1.0,
+          "file_recall@5": 1.0
+        },
+        "where-is": {
+          "recall@1": 1.0,
+          "recall@3": 1.0,
+          "recall@5": 1.0,
+          "recall@10": 1.0,
+          "mrr@10": 1.0,
+          "file_recall@5": 1.0
+        }
+      },
+      "avg_latency_ms": 6.3,
+      "per_question": [
+        {
+          "id": "q01",
+          "category": "implementation",
+          "question": "How does borrowing a book work and what limits are enforced?",
+          "rank": 3,
+          "top3": [
+            "docs/api.md::`POST /loans` (auth)",
+            "docs/architecture.md::Request flow for borrowing a book",
+            "bookshelf/loans.py::LoanService.checkout_book"
+          ],
+          "recall@1": 0,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 0.3333333333333333,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q02",
+          "category": "implementation",
+          "question": "How is the late fee computed for an overdue return?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/loans.py::calculate_late_fee",
+            "bookshelf/notifications.py::build_reminder",
+            "bookshelf/loans.py::LoanService.return_book"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q03",
+          "category": "implementation",
+          "question": "What happens when a member tries to extend a loan that is already late?",
+          "rank": null,
+          "top3": [
+            "docs/api.md::`POST /loans/<loan_id>/renew` (auth)",
+            "README.md::Lending rules (summary)",
+            "bookshelf/loans.py::LoanService.checkout_book"
+          ],
+          "recall@1": 0,
+          "recall@3": 0,
+          "recall@5": 0,
+          "recall@10": 0,
+          "mrr@10": 0.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q04",
+          "category": "implementation",
+          "question": "How are user passwords hashed and stored?",
+          "rank": 3,
+          "top3": [
+            "docs/architecture.md::Authentication",
+            "bookshelf/auth.py::verify_password",
+            "bookshelf/auth.py::hash_password"
+          ],
+          "recall@1": 0,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 0.3333333333333333,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q05",
+          "category": "implementation",
+          "question": "How is a login password checked against the stored hash?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/auth.py::verify_password",
+            "bookshelf/api.py::handle_login",
+            "bookshelf/auth.py::hash_password"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q06",
+          "category": "implementation",
+          "question": "How are session tokens signed and validated, and when do they expire?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/auth.py::create_token",
+            "bookshelf/auth.py::auth.py",
+            "docs/architecture.md::Authentication"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q07",
+          "category": "implementation",
+          "question": "How does catalogue search rank results?",
+          "rank": 6,
+          "top3": [
+            "docs/api.md::`GET /books?q=<query>`",
+            "bookshelf/search.py::search.py",
+            "bookshelf/api.py::handle_search"
+          ],
+          "recall@1": 0,
+          "recall@3": 0,
+          "recall@5": 0,
+          "recall@10": 1,
+          "mrr@10": 0.16666666666666666,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q08",
+          "category": "implementation",
+          "question": "How is the data written to disk without corrupting the file if the process crashes?",
+          "rank": 4,
+          "top3": [
+            "docs/architecture.md::Layers",
+            "bookshelf/config.py::Settings",
+            "bookshelf/api.py::Handler._handle"
+          ],
+          "recall@1": 0,
+          "recall@3": 0,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 0.25,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q09",
+          "category": "implementation",
+          "question": "How are dates restored when the JSON file is read back?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/storage.py::JsonStore.load",
+            "bookshelf/storage.py::storage.py",
+            "bookshelf/storage.py::JsonStore"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q10",
+          "category": "implementation",
+          "question": "Who gets e-mailed about books that were not returned on time?",
+          "rank": 3,
+          "top3": [
+            "bookshelf/notifications.py::notifications.py",
+            "bookshelf/storage.py::Repository.find_member_by_email",
+            "bookshelf/notifications.py::send_overdue_reminders"
+          ],
+          "recall@1": 0,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 0.3333333333333333,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q11",
+          "category": "implementation",
+          "question": "How is the number of days a loan is overdue calculated?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/models.py::Loan.days_overdue",
+            "bookshelf/loans.py::calculate_late_fee",
+            "bookshelf/loans.py::LoanService.overdue_loans"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q12",
+          "category": "api",
+          "question": "Which code rejects requests that have no valid bearer token?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/api.py::require_auth",
+            "docs/api.md::HTTP API",
+            "bookshelf/auth.py::verify_token"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q13",
+          "category": "api",
+          "question": "How does the router match a URL to a handler and extract path parameters?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/api.py::Router.route",
+            "bookshelf/api.py::Router.dispatch",
+            "bookshelf/api.py::Router"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q14",
+          "category": "api",
+          "question": "Which HTTP status codes can the checkout endpoint return?",
+          "rank": 7,
+          "top3": [
+            "docs/api.md::HTTP API",
+            "bookshelf/api.py::Handler",
+            "bookshelf/api.py::Handler._handle"
+          ],
+          "recall@1": 0,
+          "recall@3": 0,
+          "recall@5": 0,
+          "recall@10": 1,
+          "mrr@10": 0.14285714285714285,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q15",
+          "category": "api",
+          "question": "What does the login endpoint return?",
+          "rank": 1,
+          "top3": [
+            "docs/api.md::`POST /login`",
+            "web/app.js::login",
+            "bookshelf/api.py::handle_login"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q16",
+          "category": "configuration",
+          "question": "Which environment variables configure the server?",
+          "rank": 2,
+          "top3": [
+            "bookshelf/config.py::config.py",
+            "bookshelf/config.py::load_settings",
+            "bookshelf/api.py::main"
+          ],
+          "recall@1": 0,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 0.5,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q17",
+          "category": "configuration",
+          "question": "What is the maximum number of books a member can hold at once?",
+          "rank": 1,
+          "top3": [
+            "README.md::Lending rules (summary)",
+            "bookshelf/storage.py::Repository",
+            "web/app.js::borrowBook"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q18",
+          "category": "architecture",
+          "question": "What are the layers of the application and what does each one do?",
+          "rank": 1,
+          "top3": [
+            "docs/architecture.md::Layers",
+            "bookshelf/config.py::config.py",
+            "bookshelf/notifications.py::EmailNotifier.send"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q19",
+          "category": "architecture",
+          "question": "Walk me through the request flow when someone borrows a book.",
+          "rank": 1,
+          "top3": [
+            "docs/architecture.md::Request flow for borrowing a book",
+            "docs/api.md::`POST /loans` (auth)",
+            "bookshelf/api.py::handle_checkout"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q20",
+          "category": "architecture",
+          "question": "What third-party dependencies does the project need?",
+          "rank": 1,
+          "top3": [
+            "docs/architecture.md::Dependencies",
+            "docs/CONTRIBUTING.md::Contributing",
+            "bookshelf/__init__.py::__init__.py"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q21",
+          "category": "frontend",
+          "question": "Which JavaScript function sends the borrow request from the browser?",
+          "rank": 2,
+          "top3": [
+            "docs/architecture.md::Request flow for borrowing a book",
+            "web/app.js::borrowBook",
+            "web/app.js::app.js"
+          ],
+          "recall@1": 0,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 0.5,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q22",
+          "category": "frontend",
+          "question": "How are search results displayed in the web page?",
+          "rank": null,
+          "top3": [
+            "bookshelf/api.py::handle_search",
+            "bookshelf/search.py::search.py",
+            "README.md::Layout"
+          ],
+          "recall@1": 0,
+          "recall@3": 0,
+          "recall@5": 0,
+          "recall@10": 0,
+          "mrr@10": 0.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q23",
+          "category": "where-is",
+          "question": "Where is verify_token implemented?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/auth.py::verify_token",
+            "bookshelf/api.py::require_auth",
+            "bookshelf/auth.py::create_token"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q24",
+          "category": "where-is",
+          "question": "Where is the overdue loans list built?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/loans.py::LoanService.overdue_loans",
+            "docs/api.md::`POST /loans/<loan_id>/renew` (auth)",
+            "bookshelf/notifications.py::send_overdue_reminders"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q25",
+          "category": "where-is",
+          "question": "Where is the member looked up by e-mail address?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/storage.py::Repository.find_member_by_email",
+            "bookshelf/api.py::handle_login",
+            "bookshelf/notifications.py::send_overdue_reminders"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q26",
+          "category": "tests",
+          "question": "Is there a test that checks the loan limit?",
+          "rank": 1,
+          "top3": [
+            "tests/test_loans.py::test_loan_limit",
+            "tests/test_loans.py::test_late_fee_is_capped",
+            "tests/test_loans.py::test_return_charges_fee"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        }
+      ]
+    },
+    {
+      "mode": "hybrid_rerank",
+      "metrics": {
+        "recall@1": 0.6923,
+        "recall@3": 0.8462,
+        "recall@5": 0.8462,
+        "recall@10": 0.9231,
+        "mrr@10": 0.774,
+        "file_recall@5": 0.9615
+      },
+      "by_category": {
+        "api": {
+          "recall@1": 1.0,
+          "recall@3": 1.0,
+          "recall@5": 1.0,
+          "recall@10": 1.0,
+          "mrr@10": 1.0,
+          "file_recall@5": 1.0
+        },
+        "architecture": {
+          "recall@1": 1.0,
+          "recall@3": 1.0,
+          "recall@5": 1.0,
+          "recall@10": 1.0,
+          "mrr@10": 1.0,
+          "file_recall@5": 1.0
+        },
+        "configuration": {
+          "recall@1": 0.5,
+          "recall@3": 1.0,
+          "recall@5": 1.0,
+          "recall@10": 1.0,
+          "mrr@10": 0.75,
+          "file_recall@5": 1.0
+        },
+        "frontend": {
+          "recall@1": 0.5,
+          "recall@3": 0.5,
+          "recall@5": 0.5,
+          "recall@10": 0.5,
+          "mrr@10": 0.5,
+          "file_recall@5": 1.0
+        },
+        "implementation": {
+          "recall@1": 0.4545,
+          "recall@3": 0.7273,
+          "recall@5": 0.7273,
+          "recall@10": 0.9091,
+          "mrr@10": 0.6023,
+          "file_recall@5": 0.9091
+        },
+        "tests": {
+          "recall@1": 1.0,
+          "recall@3": 1.0,
+          "recall@5": 1.0,
+          "recall@10": 1.0,
+          "mrr@10": 1.0,
+          "file_recall@5": 1.0
+        },
+        "where-is": {
+          "recall@1": 1.0,
+          "recall@3": 1.0,
+          "recall@5": 1.0,
+          "recall@10": 1.0,
+          "mrr@10": 1.0,
+          "file_recall@5": 1.0
+        }
+      },
+      "avg_latency_ms": 354.6,
+      "per_question": [
+        {
+          "id": "q01",
+          "category": "implementation",
+          "question": "How does borrowing a book work and what limits are enforced?",
+          "rank": 8,
+          "top3": [
+            "docs/architecture.md::Request flow for borrowing a book",
+            "docs/architecture.md::Layers",
+            "docs/api.md::`POST /loans` (auth)"
+          ],
+          "recall@1": 0,
+          "recall@3": 0,
+          "recall@5": 0,
+          "recall@10": 1,
+          "mrr@10": 0.125,
+          "file_recall@5": 0
+        },
+        {
+          "id": "q02",
+          "category": "implementation",
+          "question": "How is the late fee computed for an overdue return?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/loans.py::calculate_late_fee",
+            "bookshelf/notifications.py::build_reminder",
+            "bookshelf/loans.py::LoanService.return_book"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q03",
+          "category": "implementation",
+          "question": "What happens when a member tries to extend a loan that is already late?",
+          "rank": null,
+          "top3": [
+            "README.md::Lending rules (summary)",
+            "bookshelf/api.py::handle_checkout",
+            "bookshelf/loans.py::LoanService.checkout_book"
+          ],
+          "recall@1": 0,
+          "recall@3": 0,
+          "recall@5": 0,
+          "recall@10": 0,
+          "mrr@10": 0.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q04",
+          "category": "implementation",
+          "question": "How are user passwords hashed and stored?",
+          "rank": 3,
+          "top3": [
+            "docs/architecture.md::Authentication",
+            "bookshelf/auth.py::verify_password",
+            "bookshelf/auth.py::hash_password"
+          ],
+          "recall@1": 0,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 0.3333333333333333,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q05",
+          "category": "implementation",
+          "question": "How is a login password checked against the stored hash?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/auth.py::verify_password",
+            "bookshelf/api.py::handle_login",
+            "docs/architecture.md::Authentication"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q06",
+          "category": "implementation",
+          "question": "How are session tokens signed and validated, and when do they expire?",
+          "rank": 2,
+          "top3": [
+            "docs/architecture.md::Authentication",
+            "bookshelf/auth.py::verify_token",
+            "bookshelf/auth.py::create_token"
+          ],
+          "recall@1": 0,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 0.5,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q07",
+          "category": "implementation",
+          "question": "How does catalogue search rank results?",
+          "rank": 6,
+          "top3": [
+            "docs/api.md::`GET /books?q=<query>`",
+            "bookshelf/search.py::search.py",
+            "bookshelf/api.py::handle_search"
+          ],
+          "recall@1": 0,
+          "recall@3": 0,
+          "recall@5": 0,
+          "recall@10": 1,
+          "mrr@10": 0.16666666666666666,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q08",
+          "category": "implementation",
+          "question": "How is the data written to disk without corrupting the file if the process crashes?",
+          "rank": 2,
+          "top3": [
+            "bookshelf/config.py::load_settings",
+            "bookshelf/storage.py::JsonStore.save",
+            "bookshelf/storage.py::JsonStore.load"
+          ],
+          "recall@1": 0,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 0.5,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q09",
+          "category": "implementation",
+          "question": "How are dates restored when the JSON file is read back?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/storage.py::JsonStore.load",
+            "bookshelf/storage.py::storage.py",
+            "bookshelf/api.py::api.py"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q10",
+          "category": "implementation",
+          "question": "Who gets e-mailed about books that were not returned on time?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/notifications.py::send_overdue_reminders",
+            "bookshelf/models.py::Loan.is_active",
+            "bookshelf/storage.py::Repository.get_book"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q11",
+          "category": "implementation",
+          "question": "How is the number of days a loan is overdue calculated?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/models.py::Loan.days_overdue",
+            "bookshelf/loans.py::calculate_late_fee",
+            "bookshelf/loans.py::LoanService.renew_loan"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q12",
+          "category": "api",
+          "question": "Which code rejects requests that have no valid bearer token?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/api.py::require_auth",
+            "docs/api.md::HTTP API",
+            "bookshelf/auth.py::verify_token"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q13",
+          "category": "api",
+          "question": "How does the router match a URL to a handler and extract path parameters?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/api.py::Router.dispatch",
+            "bookshelf/api.py::Router.route",
+            "docs/architecture.md::Layers"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q14",
+          "category": "api",
+          "question": "Which HTTP status codes can the checkout endpoint return?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/api.py::handle_checkout",
+            "docs/api.md::HTTP API",
+            "bookshelf/loans.py::LoanService"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q15",
+          "category": "api",
+          "question": "What does the login endpoint return?",
+          "rank": 1,
+          "top3": [
+            "docs/api.md::`POST /login`",
+            "web/app.js::login",
+            "bookshelf/api.py::handle_login"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q16",
+          "category": "configuration",
+          "question": "Which environment variables configure the server?",
+          "rank": 2,
+          "top3": [
+            "bookshelf/config.py::config.py",
+            "bookshelf/config.py::load_settings",
+            "bookshelf/config.py::Settings"
+          ],
+          "recall@1": 0,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 0.5,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q17",
+          "category": "configuration",
+          "question": "What is the maximum number of books a member can hold at once?",
+          "rank": 1,
+          "top3": [
+            "README.md::Lending rules (summary)",
+            "docs/api.md::`POST /loans` (auth)",
+            "bookshelf/storage.py::Repository"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q18",
+          "category": "architecture",
+          "question": "What are the layers of the application and what does each one do?",
+          "rank": 1,
+          "top3": [
+            "docs/architecture.md::Layers",
+            "bookshelf/config.py::config.py",
+            "bookshelf/notifications.py::EmailNotifier.send"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q19",
+          "category": "architecture",
+          "question": "Walk me through the request flow when someone borrows a book.",
+          "rank": 1,
+          "top3": [
+            "docs/architecture.md::Request flow for borrowing a book",
+            "bookshelf/api.py::handle_checkout",
+            "bookshelf/api.py::handle_return"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q20",
+          "category": "architecture",
+          "question": "What third-party dependencies does the project need?",
+          "rank": 1,
+          "top3": [
+            "docs/architecture.md::Dependencies",
+            "docs/CONTRIBUTING.md::Contributing",
+            "docs/api.md::HTTP API"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q21",
+          "category": "frontend",
+          "question": "Which JavaScript function sends the borrow request from the browser?",
+          "rank": 1,
+          "top3": [
+            "web/app.js::borrowBook",
+            "docs/architecture.md::Request flow for borrowing a book",
+            "bookshelf/api.py::handle_checkout"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q22",
+          "category": "frontend",
+          "question": "How are search results displayed in the web page?",
+          "rank": null,
+          "top3": [
+            "bookshelf/api.py::handle_search",
+            "docs/api.md::`GET /books?q=<query>`",
+            "bookshelf/search.py::search.py"
+          ],
+          "recall@1": 0,
+          "recall@3": 0,
+          "recall@5": 0,
+          "recall@10": 0,
+          "mrr@10": 0.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q23",
+          "category": "where-is",
+          "question": "Where is verify_token implemented?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/auth.py::verify_token",
+            "bookshelf/api.py::require_auth",
+            "bookshelf/api.py::handle_login"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q24",
+          "category": "where-is",
+          "question": "Where is the overdue loans list built?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/loans.py::LoanService.overdue_loans",
+            "bookshelf/notifications.py::send_overdue_reminders",
+            "bookshelf/notifications.py::notifications.py"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q25",
+          "category": "where-is",
+          "question": "Where is the member looked up by e-mail address?",
+          "rank": 1,
+          "top3": [
+            "bookshelf/storage.py::Repository.find_member_by_email",
+            "bookshelf/notifications.py::send_overdue_reminders",
+            "bookshelf/api.py::handle_login"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        },
+        {
+          "id": "q26",
+          "category": "tests",
+          "question": "Is there a test that checks the loan limit?",
+          "rank": 1,
+          "top3": [
+            "tests/test_loans.py::test_loan_limit",
+            "tests/test_loans.py::test_late_fee_is_capped",
+            "tests/test_loans.py::test_return_charges_fee"
+          ],
+          "recall@1": 1,
+          "recall@3": 1,
+          "recall@5": 1,
+          "recall@10": 1,
+          "mrr@10": 1.0,
+          "file_recall@5": 1
+        }
+      ]
+    }
+  ]
+}
