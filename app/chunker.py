@@ -138,13 +138,23 @@ def _chunk_python(b: _Builder, text: str) -> bool:
             for m in methods:
                 b.add(f"{node.name}.{m.name}", "method", start_of(m), m.end_lineno, ast.get_docstring(m) or "")
             covered.update(range(s, e + 1))
-    # Module chunk: docstring, imports, constants (everything not inside a def/class).
+    # Module chunk(s): docstring, imports, constants, top-level script code (everything not inside a def/class).
     rest = [i for i in range(1, len(b.lines) + 1) if i not in covered and b.lines[i - 1].strip()]
     if rest:
-        content = "\n".join(b.lines[i - 1] for i in rest)
-        cid = f"{b.repo}:{b.path}:{rest[0]}-{rest[-1]}:{len(b.chunks)}"
-        b.chunks.append(Chunk(cid, b.repo, b.path, b.language, module_name, "module", rest[0], rest[-1],
-                              content, ast.get_docstring(tree) or ""))
+        doc = ast.get_docstring(tree) or ""
+        if len(rest) <= FALLBACK_CHUNK_LINES:
+            content = "\n".join(b.lines[i - 1] for i in rest)
+            cid = f"{b.repo}:{b.path}:{rest[0]}-{rest[-1]}:{len(b.chunks)}"
+            b.chunks.append(Chunk(cid, b.repo, b.path, b.language, module_name, "module", rest[0], rest[-1],
+                                  content, doc))
+        else:
+            for idx, (ws, we) in enumerate(_window(rest, 1, len(rest), FALLBACK_CHUNK_LINES, FALLBACK_CHUNK_OVERLAP)):
+                slice_lines = rest[ws - 1:we]
+                s, e = slice_lines[0], slice_lines[-1]
+                content = "\n".join(b.lines[i - 1] for i in slice_lines)
+                cid = f"{b.repo}:{b.path}:{s}-{e}:{len(b.chunks)}"
+                b.chunks.append(Chunk(cid, b.repo, b.path, b.language, f"{module_name}#L{s}-{e}", "module",
+                                      s, e, content, doc if idx == 0 else ""))
     return True
 
 

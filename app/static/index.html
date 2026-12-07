@@ -3,87 +3,183 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Codebase RAG Assistant</title>
-  <link rel="stylesheet" href="/static/style.css">
+  <title>Xyrus</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%2310a37f'/%3E%3Ctext x='16' y='22' font-size='19' font-family='Arial' font-weight='700' text-anchor='middle' fill='white'%3EX%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/style.css?v=3">
 </head>
 <body>
-<header class="top">
-  <div class="brand">Codebase RAG Assistant</div>
-  <nav>
-    <button class="tab active" data-tab="ask">Ask</button>
-    <button class="tab" data-tab="locate">Find implementation</button>
-    <button class="tab" data-tab="repos">Repositories</button>
-    <button class="tab" data-tab="dash">Evaluation</button>
-  </nav>
-  <div class="repo-pick">
-    <label for="repo">Repository</label>
-    <select id="repo"></select>
+<div class="app" id="app">
+
+  <!-- ============ Sidebar ============ -->
+  <aside class="sidebar" id="sidebar">
+    <div class="side-top">
+      <div class="logo"><span class="logo-mark">X</span><span class="logo-text">Xyrus</span></div>
+      <button class="icon-btn" id="side-close" title="Close sidebar" aria-label="Close sidebar">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+
+    <nav class="side-nav">
+      <button class="nav-item" id="nav-new">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+        New chat
+      </button>
+      <button class="nav-item" data-view="locate">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+        Find implementation
+      </button>
+      <button class="nav-item" data-view="projects">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
+        Projects
+      </button>
+      <button class="nav-item" data-view="dash">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg>
+        Evaluation
+      </button>
+    </nav>
+
+    <div class="side-section">Chats</div>
+    <div class="chat-list" id="chat-list"></div>
+
+    <div class="side-foot">
+      <span class="dot" id="llm-dot"></span><span id="llm-label">Checking model…</span>
+    </div>
+  </aside>
+  <div class="scrim" id="scrim"></div>
+
+  <!-- ============ Main ============ -->
+  <div class="main">
+    <header class="topbar">
+      <button class="icon-btn" id="side-open" title="Open sidebar" aria-label="Open sidebar">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+      </button>
+      <div class="brand">Xyrus</div>
+      <div class="project-pick" title="Project the chat is about">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
+        <select id="repo" aria-label="Project"></select>
+      </div>
+      <div class="spacer"></div>
+      <div class="settings-wrap">
+        <button class="icon-btn" id="settings-btn" title="Search settings" aria-label="Search settings">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="9" cy="6" r="2" fill="currentColor"/><circle cx="15" cy="12" r="2" fill="currentColor"/><circle cx="8" cy="18" r="2" fill="currentColor"/></svg>
+        </button>
+        <div class="popover settings-pop" id="settings-pop" hidden>
+          <div class="pop-title">Search settings</div>
+          <label>Retrieval
+            <select id="mode">
+              <option value="hybrid_rerank">Hybrid + rerank</option>
+              <option value="hybrid">Hybrid (BM25 + vector)</option>
+              <option value="vector">Vector only</option>
+              <option value="bm25">BM25 only</option>
+            </select>
+          </label>
+          <label>Language <select id="f-lang"><option value="">Any</option></select></label>
+          <label>Symbol type
+            <select id="f-type">
+              <option value="">Any</option><option>function</option><option>method</option><option>class</option>
+              <option>module</option><option value="doc_section">doc section</option><option>block</option>
+            </select>
+          </label>
+          <label>Path <input id="f-path" placeholder="e.g. app/*"></label>
+        </div>
+      </div>
+    </header>
+
+    <!-- ===== Chat view ===== -->
+    <section class="view active" id="view-chat">
+      <div class="scroll" id="scroll">
+        <div class="empty" id="empty">
+          <div class="empty-mark">X</div>
+          <h1>What do you want to know about your code?</h1>
+          <p class="empty-sub" id="empty-sub"></p>
+          <div class="chips" id="chips"></div>
+        </div>
+        <div class="thread" id="thread"></div>
+      </div>
+
+      <div class="composer-wrap">
+        <form class="composer" id="ask-form" autocomplete="off">
+          <div class="plus-wrap">
+            <button type="button" class="plus" id="plus-btn" title="Add a project" aria-label="Add a project">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+            <div class="popover plus-pop" id="plus-pop" hidden>
+              <button type="button" class="menu-item" id="pick-folder">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
+                <span><b>Upload a folder</b><small>Choose a folder from your computer</small></span>
+              </button>
+              <button type="button" class="menu-item" id="pick-git">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>
+                <span><b>Import from a link or path</b><small>Git URL or a local folder path</small></span>
+              </button>
+            </div>
+          </div>
+          <textarea id="question" rows="1" placeholder="Ask Xyrus about your code" aria-label="Message"></textarea>
+          <button type="submit" class="send" id="send-btn" title="Send" aria-label="Send" disabled>
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+          </button>
+        </form>
+        <p class="disclaimer">Xyrus answers from your indexed code and can make mistakes. Check the sources.</p>
+      </div>
+    </section>
+
+    <!-- ===== Find implementation ===== -->
+    <section class="view" id="view-locate">
+      <div class="page">
+        <h2>Find implementation</h2>
+        <p class="hint">Exact symbol-name matches come first, followed by semantically similar code. Documentation is excluded.</p>
+        <form id="locate-form" class="row">
+          <input id="locate-q" class="grow" placeholder="Where is token verification implemented?">
+          <button type="submit" class="primary">Search</button>
+        </form>
+        <div id="locate-out"></div>
+      </div>
+    </section>
+
+    <!-- ===== Projects ===== -->
+    <section class="view" id="view-projects">
+      <div class="page">
+        <div class="page-head">
+          <h2>Projects</h2>
+          <button class="primary" id="projects-add">+ Add project</button>
+        </div>
+        <p class="hint">Secrets are redacted and files such as <code>.env</code> or <code>*.pem</code> are skipped before indexing. Code is parsed, never executed.</p>
+        <div id="repo-list"></div>
+      </div>
+    </section>
+
+    <!-- ===== Evaluation ===== -->
+    <section class="view" id="view-dash">
+      <div class="page wide">
+        <h2>Evaluation</h2>
+        <div id="dash-out"></div>
+      </div>
+    </section>
   </div>
-</header>
+</div>
 
-<main>
-  <!-- Ask -->
-  <section id="ask" class="panel active">
-    <form id="ask-form" class="card">
-      <textarea id="question" rows="2" placeholder="e.g. How does borrowing a book work and what limits apply?"></textarea>
-      <div class="row">
-        <label>Retrieval
-          <select id="mode">
-            <option value="hybrid_rerank">Hybrid + rerank</option>
-            <option value="hybrid">Hybrid (BM25 + vector)</option>
-            <option value="vector">Vector only</option>
-            <option value="bm25">BM25 only</option>
-          </select>
-        </label>
-        <label>Language <select id="f-lang"><option value="">Any</option></select></label>
-        <label>Symbol type
-          <select id="f-type">
-            <option value="">Any</option><option>function</option><option>method</option><option>class</option>
-            <option>module</option><option value="doc_section">doc section</option><option>block</option>
-          </select>
-        </label>
-        <label>Path <input id="f-path" placeholder="e.g. bookshelf/*"></label>
-        <button type="submit" class="primary">Ask</button>
-      </div>
-      <div class="examples" id="examples"></div>
-    </form>
-    <div id="ask-out"></div>
-  </section>
+<input type="file" id="folder-input" webkitdirectory directory multiple hidden>
 
-  <!-- Locate -->
-  <section id="locate" class="panel">
-    <form id="locate-form" class="card">
-      <div class="row">
-        <input id="locate-q" class="grow" placeholder="Where is token verification implemented?">
-        <button type="submit" class="primary">Search</button>
-      </div>
-      <p class="hint">Exact symbol-name matches come first, followed by semantically similar code. Documentation is excluded.</p>
-    </form>
-    <div id="locate-out"></div>
-  </section>
+<!-- Git / path import dialog -->
+<div class="modal" id="git-modal" hidden>
+  <form class="modal-card" id="import-form">
+    <h3>Import from a link or path</h3>
+    <label>Git URL or local folder path
+      <input id="import-src" placeholder="https://github.com/user/repo   or   C:\code\my-project" required>
+    </label>
+    <label>Name (optional)
+      <input id="import-name" placeholder="my-project">
+    </label>
+    <p class="hint">Local paths must be inside the allowed roots (the project folder and your home folder by default). To use any other folder, choose <b>Upload a folder</b> instead.</p>
+    <div id="import-msg"></div>
+    <div class="modal-actions">
+      <button type="button" class="ghost" id="import-cancel">Cancel</button>
+      <button type="submit" class="primary" id="import-go">Import and index</button>
+    </div>
+  </form>
+</div>
 
-  <!-- Repos -->
-  <section id="repos" class="panel">
-    <form id="import-form" class="card">
-      <h3>Import a repository</h3>
-      <div class="row">
-        <input id="import-src" class="grow" placeholder="https://github.com/user/repo  or  a local folder path">
-        <input id="import-name" placeholder="name (optional)">
-        <button type="submit" class="primary">Import and index</button>
-      </div>
-      <p class="hint">Local folders must be inside the allowed roots (project folder and your home folder by default).
-        Secrets are redacted and files such as <code>.env</code> or <code>*.pem</code> are skipped before indexing.
-        Code is parsed, never executed.</p>
-      <div id="import-msg"></div>
-    </form>
-    <div id="repo-list"></div>
-  </section>
-
-  <!-- Dashboard -->
-  <section id="dash" class="panel">
-    <div id="dash-out"></div>
-  </section>
-</main>
-<script src="/static/app.js"></script>
+<div class="toast" id="toast" hidden></div>
+<script src="/static/app.js?v=3"></script>
 </body>
 </html>
