@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -24,18 +24,23 @@ from .config import CLONE_DIR, MAX_FILE_BYTES, MAX_FILES, PROJECT_ROOT, REPORTS_
 from .generate import (
     OLLAMA_MODEL,
     answer,
+    extractive_answer,
+    extractive_repo_overview,
     format_raw_lines,
     line_range,
     llm_available,
     ollama_status,
     repo_overview,
     route_query,
+    stream_answer,
+    stream_repo_overview,
+    stream_walkthrough,
     walkthrough,
     wants_raw_lines,
 )
 from .index import RepoIndex, registry
 from .ingest import SKIP_DIRS, TEXT_EXTS_EXTRA, load_chunks, resolve_source
-from .retrieval import MODES, Filters, Hit, locate, search
+from .retrieval import MODES, Filters, Hit, is_secondary_path, locate, search
 from .security import SENSITIVE_FILENAMES, is_inside, is_sensitive_file, redact_secrets, safe_repo_name
 from .stt import transcribe_bytes
 
@@ -69,6 +74,7 @@ class AskIn(BaseModel):
     k: int = Field(6, ge=1, le=20)
     filters: FilterIn = FilterIn()
     session_id: Optional[str] = Field(None, max_length=120)
+    active_file: Optional[str] = Field(None, max_length=500)
 
 
 class LocateIn(BaseModel):
@@ -279,6 +285,38 @@ def _file_lines(idx: RepoIndex, rel_path: str) -> Optional[list]:
     return [lines.get(n, "") for n in range(1, max(lines) + 1)]
 
 
+@app.get("/api/repos/{name}/files")
+def repo_files(name: str):
+    idx = _get(name)
+    by_path: dict[str, dict] = {}
+    for c in idx.chunks:
+        entry = by_path.get(c.path)
+        if entry is None:
+            by_path[c.path] = {
+                "path": c.path,
+                "language": c.language,
+                "lines": c.end_line,
+                "secondary": is_secondary_path(c.path),
+            }
+        elif c.end_line > entry["lines"]:
+            entry["lines"] = c.end_line
+    files = sorted(by_path.values(), key=lambda x: (x["secondary"], x["path"].lower()))
+    return {"repo": idx.name, "files": files}
+
+
+@app.get("/api/repos/{name}/file")
+def repo_file(name: str, path: str, session_id: Optional[str] = None):
+    idx = _get(name)
+    clean = path.replace("\\", "/").lstrip("/")
+    lines = _file_lines(idx, clean)
+    if lines is None:
+        raise HTTPException(404, f"File not found in index: {clean}")
+    lang = next((c.language for c in idx.chunks if c.path == clean), "text")
+    if session_id:
+        _remember_file(session_id, idx.name, clean)
+    return {"repo": idx.name, "path": clean, "language": lang, "total_lines": len(lines), "lines": lines}
+
+
 def _explicit_file(idx: RepoIndex, question: str) -> Optional[str]:
     """Return an indexed relative path ONLY if the question explicitly mentions it."""
     q = question.lower()
@@ -312,6 +350,8 @@ def ask(body: AskIn):
     explicit_path = _explicit_file(idx, body.question)
     if explicit_path:
         _remember_file(body.session_id, idx.name, explicit_path)
+    elif body.active_file and any(c.path == body.active_file for c in idx.chunks):
+        _remember_file(body.session_id, idx.name, body.active_file)
     route = route_query(body.question, has_explicit_file=explicit_path is not None)
 
     if route == "overview":
@@ -358,6 +398,88 @@ def ask(body: AskIn):
     return {**result, "citations": [h.to_dict() for h in hits],
             "retrieval_ms": round(t_retrieval, 1), "latency_ms": round(latency, 1),
             "warnings": sorted({f for h in hits for f in h.chunk.flags})}
+
+
+@app.post("/api/ask/stream")
+def ask_stream(body: AskIn):
+    if body.mode not in MODES:
+        raise HTTPException(400, f"mode must be one of {MODES}")
+    idx = _get(body.repo)
+    t0 = time.perf_counter()
+    filt = body.filters.to_filters()
+    explicit_path = _explicit_file(idx, body.question)
+    if explicit_path:
+        _remember_file(body.session_id, idx.name, explicit_path)
+    elif body.active_file and any(c.path == body.active_file for c in idx.chunks):
+        _remember_file(body.session_id, idx.name, body.active_file)
+    route = route_query(body.question, has_explicit_file=explicit_path is not None)
+
+    def _sse(event: str, payload: dict) -> str:
+        return f"event: {event}\ndata: {json.dumps(payload)}\n\n"
+
+    def event_gen():
+        nonlocal route
+        rng = line_range(body.question)
+        target_path = explicit_path or (_last_file.get((body.session_id or "default", idx.name)) if rng else None)
+        generator = f"ollama:{OLLAMA_MODEL}"
+        hits = []
+        tok_iter = None
+        fallback_fn = None
+
+        if route == "overview":
+            allowed_chunks = [c for c in idx.chunks if filt.allows(c)]
+            t_retrieval = (time.perf_counter() - t0) * 1000
+            tok_iter, generator, hits = stream_repo_overview(idx.name, body.question, allowed_chunks)
+            fallback_fn = lambda: extractive_repo_overview(idx.name, allowed_chunks, hits)
+        elif rng and not target_path:
+            t_retrieval = (time.perf_counter() - t0) * 1000
+            generator = "direct"
+            tok_iter = iter([f"Please mention which file you want lines {rng[0]}-{rng[1]} from (e.g. `app/server.py L{rng[0]}-L{rng[1]}`)."])
+        elif rng and target_path and wants_raw_lines(body.question):
+            t_retrieval = (time.perf_counter() - t0) * 1000
+            lines = _file_lines(idx, target_path)
+            hits = [Hit(c, 1.0, 1) for c in idx.chunks if c.path == target_path][:1]
+            generator = "direct"
+            text = format_raw_lines(target_path, lines, rng[0], rng[1]) if lines else f"Could not read `{target_path}`."
+            tok_iter = iter([text])
+        else:
+            hits = search(idx, body.question, body.mode, body.k, filt)
+            t_retrieval = (time.perf_counter() - t0) * 1000
+            if route == "walkthrough":
+                path = target_path or (hits[0].chunk.path if hits else None)
+                if path:
+                    _remember_file(body.session_id, idx.name, path)
+                lines = _file_lines(idx, path) if path else None
+                if lines:
+                    start, end = rng or (1, len(lines))
+                    generator = f"ollama:{OLLAMA_MODEL} (walkthrough)"
+                    tok_iter = stream_walkthrough(path, lines, start, end)
+            if tok_iter is None:
+                tok_iter = stream_answer(body.question, hits)
+                fallback_fn = lambda: extractive_answer(body.question, hits)
+
+        yield _sse("meta", {
+            "citations": [h.to_dict() for h in hits],
+            "warnings": sorted({f for h in hits for f in h.chunk.flags}),
+            "generator": generator,
+            "retrieval_ms": round(t_retrieval, 1),
+        })
+
+        try:
+            for tok in tok_iter:
+                yield _sse("token", {"t": tok})
+        except Exception as exc:
+            generator = "extractive"
+            if fallback_fn:
+                yield _sse("token", {"t": f"(LLM call failed: {type(exc).__name__}: {exc}; showing extractive answer)\n\n{fallback_fn()}"})
+            else:
+                yield _sse("token", {"t": f"\n\n(LLM call failed: {type(exc).__name__}: {exc})"})
+
+        latency = (time.perf_counter() - t0) * 1000
+        feedback.log_query(idx.name, body.question, body.mode, latency, len(hits), generator)
+        yield _sse("done", {"latency_ms": round(latency, 1), "generator": generator})
+
+    return StreamingResponse(event_gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @app.post("/api/locate")

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Xyrus</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%2310a37f'/%3E%3Ctext x='16' y='22' font-size='19' font-family='Arial' font-weight='700' text-anchor='middle' fill='white'%3EX%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/static/style.css?v=3">
+  <link rel="stylesheet" href="/static/style.css?v=4">
 </head>
 <body>
 <div class="app" id="app">
@@ -53,12 +53,28 @@
       <button class="icon-btn" id="side-open" title="Open sidebar" aria-label="Open sidebar">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
       </button>
+      <button class="icon-btn ide-only-btn" id="ide-explorer-toggle" title="Toggle Explorer (Ctrl+B)" aria-label="Toggle Explorer">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg>
+      </button>
+      <button class="icon-btn ide-only-btn" id="ide-ai-toggle" title="Toggle AI Assistant (Ctrl+Shift+B)" aria-label="Toggle AI Assistant">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></svg>
+      </button>
       <div class="brand">Xyrus</div>
       <div class="project-pick" title="Project the chat is about">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
         <select id="repo" aria-label="Project"></select>
       </div>
       <div class="spacer"></div>
+      <div class="ui-switch" id="ui-switch" role="tablist" aria-label="Workspace layout">
+        <button type="button" class="ui-tab active" data-ui="chat" title="ChatGPT-style view">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          Chat
+        </button>
+        <button type="button" class="ui-tab" data-ui="ide" title="VS Code-style IDE view">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/><path d="M15 3v18"/></svg>
+          IDE
+        </button>
+      </div>
       <div class="settings-wrap">
         <button class="icon-btn" id="settings-btn" title="Search settings" aria-label="Search settings">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="9" cy="6" r="2" fill="currentColor"/><circle cx="15" cy="12" r="2" fill="currentColor"/><circle cx="8" cy="18" r="2" fill="currentColor"/></svg>
@@ -85,44 +101,84 @@
       </div>
     </header>
 
-    <!-- ===== Chat view ===== -->
+    <!-- ===== Chat / IDE view ===== -->
     <section class="view active" id="view-chat">
-      <div class="scroll" id="scroll">
-        <div class="empty" id="empty">
-          <div class="empty-mark">X</div>
-          <h1>What do you want to know about your code?</h1>
-          <p class="empty-sub" id="empty-sub"></p>
-          <div class="chips" id="chips"></div>
+      <!-- Left pane in IDE mode: File Explorer -->
+      <aside class="ide-explorer" id="ide-explorer">
+        <div class="ide-pane-head">
+          <span>EXPLORER</span>
+          <span class="ide-count" id="ide-file-count">0</span>
         </div>
-        <div class="thread" id="thread"></div>
+        <div class="ide-filter-wrap">
+          <input id="ide-filter" placeholder="Filter files…" autocomplete="off" aria-label="Filter files">
+        </div>
+        <div class="ide-tree" id="ide-tree"></div>
+      </aside>
+
+      <!-- Middle pane in IDE mode: Code Viewer -->
+      <div class="ide-editor" id="ide-editor">
+        <div class="ide-editor-head">
+          <div class="ide-crumb" id="ide-crumb">Select a file from the explorer</div>
+          <div class="ide-actions" id="ide-actions" hidden>
+            <button type="button" class="ide-btn accent" id="ide-ask-sel" hidden>Ask AI</button>
+            <button type="button" class="ide-btn" id="ide-explain-sel" hidden>Explain lines</button>
+            <button type="button" class="ide-btn" id="ide-clear-sel" title="Clear line selection" hidden>&times;</button>
+            <button type="button" class="ide-btn" id="ide-explain-file">Explain file</button>
+            <button type="button" class="ide-btn" id="ide-copy-file">Copy</button>
+          </div>
+        </div>
+        <div class="ide-code-scroll" id="ide-code-scroll">
+          <div class="ide-empty" id="ide-empty">Pick any file on the left to inspect its code, click line numbers (Shift+click for a range), and ask Xyrus directly.</div>
+          <table class="ide-code-table" id="ide-code-table" hidden><tbody id="ide-code-body"></tbody></table>
+        </div>
       </div>
 
-      <div class="composer-wrap">
-        <form class="composer" id="ask-form" autocomplete="off">
-          <div class="plus-wrap">
-            <button type="button" class="plus" id="plus-btn" title="Add a project" aria-label="Add a project">
-              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
-            </button>
-            <div class="popover plus-pop" id="plus-pop" hidden>
-              <button type="button" class="menu-item" id="pick-folder">
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
-                <span><b>Upload a folder</b><small>Choose a folder from your computer</small></span>
-              </button>
-              <button type="button" class="menu-item" id="pick-git">
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>
-                <span><b>Import from a link or path</b><small>Git URL or a local folder path</small></span>
-              </button>
-            </div>
+      <!-- Resizable splitter between Code Viewer and AI Sidebar -->
+      <div class="ide-resizer" id="ide-resizer" title="Drag to resize AI sidebar (double-click to reset)"></div>
+
+      <!-- Chat pane (full width in Chat mode, right AI sidebar in IDE mode) -->
+      <div class="chat-pane" id="chat-pane">
+        <div class="ide-ai-head">
+          <span>AI ASSISTANT</span>
+          <span class="ide-ctx-pill" id="ide-ctx-pill" hidden></span>
+        </div>
+        <div class="scroll" id="scroll">
+          <div class="empty" id="empty">
+            <div class="empty-mark">X</div>
+            <h1>What do you want to know about your code?</h1>
+            <p class="empty-sub" id="empty-sub"></p>
+            <div class="chips" id="chips"></div>
           </div>
-          <textarea id="question" rows="1" placeholder="Ask Xyrus about your code" aria-label="Message"></textarea>
-          <button type="button" class="mic" id="mic-btn" title="Voice input (offline Whisper)" aria-label="Voice input">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
-          </button>
-          <button type="submit" class="send" id="send-btn" title="Send" aria-label="Send" disabled>
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
-          </button>
-        </form>
-        <p class="disclaimer">Xyrus answers from your indexed code and can make mistakes. Check the sources.</p>
+          <div class="thread" id="thread"></div>
+        </div>
+
+        <div class="composer-wrap">
+          <form class="composer" id="ask-form" autocomplete="off">
+            <div class="plus-wrap">
+              <button type="button" class="plus" id="plus-btn" title="Add a project" aria-label="Add a project">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+              </button>
+              <div class="popover plus-pop" id="plus-pop" hidden>
+                <button type="button" class="menu-item" id="pick-folder">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
+                  <span><b>Upload a folder</b><small>Choose a folder from your computer</small></span>
+                </button>
+                <button type="button" class="menu-item" id="pick-git">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>
+                  <span><b>Import from a link or path</b><small>Git URL or a local folder path</small></span>
+                </button>
+              </div>
+            </div>
+            <textarea id="question" rows="1" placeholder="Ask Xyrus about your code" aria-label="Message"></textarea>
+            <button type="button" class="mic" id="mic-btn" title="Voice input (offline Whisper)" aria-label="Voice input">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+            </button>
+            <button type="submit" class="send" id="send-btn" title="Send" aria-label="Send" disabled>
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+            </button>
+          </form>
+          <p class="disclaimer">Xyrus answers from your indexed code and can make mistakes. Check the sources.</p>
+        </div>
       </div>
     </section>
 
@@ -183,6 +239,6 @@
 </div>
 
 <div class="toast" id="toast" hidden></div>
-<script src="/static/app.js?v=3"></script>
+<script src="/static/app.js?v=4"></script>
 </body>
 </html>

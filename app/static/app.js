@@ -54,8 +54,11 @@ let cfg = null; // upload limits from the server
 let reposMeta = [];
 let pendingEl = null;
 
-function blankChat() {
-  return { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), title: "New chat", repo: "", messages: [], updated: Date.now() };
+const currentUiMode = () => ($("#app").classList.contains("ide-mode") ? "ide" : "chat");
+let activeChatByMode = { chat: null, ide: null };
+
+function blankChat(mode = "chat") {
+  return { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), mode, title: "New chat", repo: "", messages: [], updated: Date.now() };
 }
 
 function loadChats() {
@@ -204,6 +207,7 @@ function renderCitations(cites, openFirst = false) {
         <span class="badge">${esc(c.symbol_type)}</span>
         <span class="badge">${esc(c.language)}</span>
         ${(c.flags || []).map((f) => `<span class="badge flag">${esc(f.replace(/_/g, " "))}</span>`).join("")}
+        <button type="button" class="cite-open-ide" data-path="${esc(c.path)}" data-s="${c.start_line}" data-e="${c.end_line}">Open in IDE</button>
         <span class="score">score ${esc(c.score)}</span>
       </summary>
       <pre>${highlightCode(c.content)}</pre>
@@ -235,8 +239,10 @@ $("#nav-new").addEventListener("click", () => startNewChat());
 
 function startNewChat() {
   if (busy) { toast("Please wait for the current answer to finish."); return; }
-  chat = blankChat();
+  const m = currentUiMode();
+  chat = blankChat(m);
   chat.repo = $("#repo").value || localStorage.getItem(REPO_KEY) || "";
+  activeChatByMode[m] = chat;
   renderAll();
   showView("chat");
 }
@@ -244,8 +250,10 @@ function startNewChat() {
 /* ------------------------------------------------------------ sidebar */
 function renderSidebar() {
   const list = $("#chat-list");
-  if (!chats.length) { list.innerHTML = `<div class="no-chats">No chats yet</div>`; return; }
-  list.innerHTML = chats.map((c) => `
+  const mode = currentUiMode();
+  const visible = chats.filter((c) => (c.mode || "chat") === mode);
+  if (!visible.length) { list.innerHTML = `<div class="no-chats">No chats yet</div>`; return; }
+  list.innerHTML = visible.map((c) => `
     <div class="chat-item ${c === chat ? "active" : ""}" data-id="${esc(c.id)}">
       <button class="title" title="${esc(c.title)}">${esc(c.title)}</button>
       <button class="del" title="Delete chat" aria-label="Delete chat">${ICON.trash}</button>
@@ -343,6 +351,21 @@ function showPending(text) {
 function hidePending() { if (pendingEl) { pendingEl.remove(); pendingEl = null; } }
 
 $("#thread").addEventListener("click", async (e) => {
+  const openBtn = e.target.closest(".cite-open-ide");
+  if (openBtn) {
+    e.preventDefault();
+    e.stopPropagation();
+    jumpToIdeFile(openBtn.dataset.path, +openBtn.dataset.s || null, +openBtn.dataset.e || null);
+    return;
+  }
+  const cref = e.target.closest(".cref");
+  if (cref) {
+    const msgEl = cref.closest(".msg");
+    const m = msgEl ? chat.messages[+msgEl.dataset.idx] : null;
+    const c = m && m.citations ? m.citations[+cref.textContent.trim() - 1] : null;
+    if (c) jumpToIdeFile(c.path, c.start_line, c.end_line);
+    return;
+  }
   const cp = e.target.closest(".copy");
   if (cp) {
     const code = cp.closest(".codeblock").querySelector("pre").innerText;
@@ -373,11 +396,28 @@ $("#thread").addEventListener("click", async (e) => {
 });
 
 /* ------------------------------------------------------------ composer */
+const SEND_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>';
+const STOP_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
+let askController = null;
+
 const qBox = $("#question");
 function syncComposer() {
   qBox.style.height = "auto";
   qBox.style.height = Math.min(qBox.scrollHeight, 200) + "px";
-  $("#send-btn").disabled = busy || !qBox.value.trim();
+  const btn = $("#send-btn");
+  if (busy && askController) {
+    btn.disabled = false;
+    btn.classList.add("busy");
+    btn.title = "Stop";
+    btn.setAttribute("aria-label", "Stop");
+    btn.innerHTML = STOP_ICON;
+  } else {
+    btn.classList.remove("busy");
+    btn.title = "Send";
+    btn.setAttribute("aria-label", "Send");
+    btn.innerHTML = SEND_ICON;
+    btn.disabled = busy || !qBox.value.trim();
+  }
 }
 qBox.addEventListener("input", syncComposer);
 qBox.addEventListener("keydown", (e) => {
@@ -385,6 +425,10 @@ qBox.addEventListener("keydown", (e) => {
 });
 $("#ask-form").addEventListener("submit", (e) => {
   e.preventDefault();
+  if (busy && askController) {
+    askController.abort();
+    return;
+  }
   const q = qBox.value.trim();
   if (!q || busy) return;
   qBox.value = "";
@@ -412,21 +456,98 @@ async function send(q) {
   if (target.title === "New chat") target.title = q.length > 46 ? q.slice(0, 46) + "…" : q;
   saveChats();
   busy = true;
+  askController = new AbortController();
   syncComposer();
   renderThread();
   renderSidebar();
   showPending("Searching your code…");
   const mode = $("#mode").value;
+  const assistantMsg = {
+    role: "assistant", content: "", citations: [], warnings: [], question: q, repo, mode,
+    meta: { generator: "", retrieval_ms: 0, latency_ms: 0 },
+  };
+  let liveAnswerEl = null;
+  let pushed = false;
+  const ensureLiveBubble = () => {
+    if (pushed) return;
+    pushed = true;
+    hidePending();
+    target.messages.push(assistantMsg);
+    if (target === chat) {
+      renderThread();
+      const nodes = $("#thread").querySelectorAll(".msg.assistant .answer");
+      liveAnswerEl = nodes[nodes.length - 1] || null;
+      scrollDown(false);
+    }
+  };
+
   try {
-    const r = await api("/api/ask", { method: "POST", body: JSON.stringify({ repo, question: q, mode, filters: filters(), session_id: target.id }) });
-    target.messages.push({
-      role: "assistant", content: r.answer, citations: r.citations, warnings: r.warnings, question: q, repo, mode,
-      meta: { generator: r.generator, retrieval_ms: r.retrieval_ms, latency_ms: r.latency_ms },
+    const res = await fetch("/api/ask/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: askController.signal,
+      body: JSON.stringify({
+        repo, question: q, mode, filters: filters(), session_id: target.id,
+        active_file: ideState.repo === repo ? (ideState.path || null) : null,
+      }),
     });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.detail || res.statusText);
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    let eventName = "message";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const lines = buf.split("\n");
+      buf = lines.pop() || "";
+      for (const raw of lines) {
+        const line = raw.trimEnd();
+        if (!line) { eventName = "message"; continue; }
+        if (line.startsWith("event:")) { eventName = line.slice(6).trim(); continue; }
+        if (!line.startsWith("data:")) continue;
+        let payload;
+        try { payload = JSON.parse(line.slice(5).trim()); } catch (_) { continue; }
+        if (eventName === "meta") {
+          assistantMsg.citations = payload.citations || [];
+          assistantMsg.warnings = payload.warnings || [];
+          assistantMsg.meta.generator = payload.generator || "";
+          assistantMsg.meta.retrieval_ms = payload.retrieval_ms || 0;
+          ensureLiveBubble();
+        } else if (eventName === "token") {
+          ensureLiveBubble();
+          assistantMsg.content += payload.t || "";
+          if (target === chat && liveAnswerEl) {
+            liveAnswerEl.innerHTML = renderMarkdown(assistantMsg.content);
+            scrollDown(false);
+          }
+        } else if (eventName === "done") {
+          assistantMsg.meta.latency_ms = payload.latency_ms || 0;
+          if (payload.generator) assistantMsg.meta.generator = payload.generator;
+        }
+      }
+    }
+    if (!pushed) {
+      assistantMsg.content = assistantMsg.content || "(No response)";
+      target.messages.push(assistantMsg);
+    }
   } catch (err) {
-    target.messages.push({ role: "assistant", error: err.message });
+    if (err.name === "AbortError") {
+      if (pushed) {
+        assistantMsg.content = (assistantMsg.content ? assistantMsg.content + "\n\n" : "") + "*Stopped.*";
+      } else {
+        target.messages.push({ role: "assistant", content: "*Stopped.*" });
+      }
+    } else {
+      target.messages.push({ role: "assistant", error: err.message });
+    }
   } finally {
     busy = false;
+    askController = null;
     hidePending();
     target.updated = Date.now();
     saveChats();
@@ -497,6 +618,7 @@ async function refreshAll(selected) {
   await refreshStatus(selected);
   await refreshRepos();
   renderEmpty();
+  if ($("#app").classList.contains("ide-mode")) loadIdeFiles($("#repo").value);
 }
 
 $("#repo").addEventListener("change", () => {
@@ -505,6 +627,7 @@ $("#repo").addEventListener("change", () => {
   chat.repo = v;
   if (chats.includes(chat)) saveChats();
   renderEmpty();
+  if ($("#app").classList.contains("ide-mode")) loadIdeFiles(v, true);
 });
 
 async function loadProjects() {
@@ -668,6 +791,15 @@ $("#locate-form").addEventListener("submit", async (e) => {
   }
 });
 
+$("#locate-out").addEventListener("click", (e) => {
+  const openBtn = e.target.closest(".cite-open-ide");
+  if (openBtn) {
+    e.preventDefault();
+    e.stopPropagation();
+    jumpToIdeFile(openBtn.dataset.path, +openBtn.dataset.s || null, +openBtn.dataset.e || null);
+  }
+});
+
 /* ---------------------------------------------------------- dashboard */
 const pct = (v) => (v == null ? "-" : (v * 100).toFixed(1) + "%");
 
@@ -772,10 +904,320 @@ async function loadDashboard() {
   });
 })();
 
+/* ---------------------------------------------------- VS Code IDE mode */
+const UI_MODE_KEY = "xyrus.ui_mode";
+const ideState = { repo: "", files: [], path: "", lines: [], lang: "", selStart: null, selEnd: null };
+
+function dotClass(lang) {
+  if (lang === "python") return "py";
+  if (lang === "javascript" || lang === "typescript") return "js";
+  if (lang === "markdown") return "md";
+  if (lang === "html" || lang === "css") return "html";
+  if (lang === "config") return "cfg";
+  return "";
+}
+
+function setUiMode(mode, skipAutoOpen = false) {
+  const isIde = mode === "ide";
+  const next = isIde ? "ide" : "chat";
+  const prev = currentUiMode();
+  if (prev !== next) {
+    activeChatByMode[prev] = chat;
+    if (!activeChatByMode[next]) {
+      const existing = chats.find((c) => (c.mode || "chat") === next);
+      activeChatByMode[next] = existing || blankChat(next);
+      if (!activeChatByMode[next].repo) activeChatByMode[next].repo = $("#repo").value || localStorage.getItem(REPO_KEY) || "";
+    }
+    chat = activeChatByMode[next];
+  }
+  localStorage.setItem(UI_MODE_KEY, next);
+  $("#app").classList.toggle("ide-mode", isIde);
+  $("#app").classList.toggle("side-hidden", isIde);
+  document.querySelectorAll("#ui-switch .ui-tab").forEach((b) => b.classList.toggle("active", b.dataset.ui === next));
+  renderAll();
+  showView("chat");
+  if (isIde) {
+    const repo = $("#repo").value;
+    if (repo && (ideState.repo !== repo || !ideState.files.length)) {
+      loadIdeFiles(repo, !skipAutoOpen);
+    }
+  }
+}
+
+$("#ui-switch").addEventListener("click", (e) => {
+  const b = e.target.closest(".ui-tab");
+  if (b) setUiMode(b.dataset.ui);
+});
+
+async function loadIdeFiles(repo, autoOpen = true) {
+  if (!repo) {
+    $("#ide-tree").innerHTML = `<div class="no-chats">No project selected</div>`;
+    $("#ide-file-count").textContent = "0";
+    return;
+  }
+  try {
+    const r = await api(`/api/repos/${encodeURIComponent(repo)}/files`);
+    ideState.repo = repo;
+    ideState.files = r.files || [];
+    $("#ide-file-count").textContent = String(ideState.files.length);
+    renderIdeTree();
+    if (autoOpen) {
+      const stillValid = ideState.path && ideState.files.some((f) => f.path === ideState.path);
+      if (!stillValid) {
+        const readme = ideState.files.find((f) => !f.secondary && /^readme/i.test(f.path));
+        const first = readme || ideState.files.find((f) => !f.secondary) || ideState.files[0];
+        if (first) await openIdeFile(first.path);
+        else clearIdeEditor();
+      }
+    }
+  } catch (err) {
+    $("#ide-tree").innerHTML = `<div class="no-chats">${esc(err.message)}</div>`;
+  }
+}
+
+function clearIdeEditor() {
+  ideState.path = ""; ideState.lines = []; ideState.selStart = null; ideState.selEnd = null;
+  $("#ide-crumb").textContent = "Select a file from the explorer";
+  $("#ide-actions").hidden = true;
+  $("#ide-empty").hidden = false;
+  $("#ide-code-table").hidden = true;
+  $("#ide-code-body").innerHTML = "";
+  syncIdeSelectionUI();
+}
+
+function renderIdeTree() {
+  const q = ($("#ide-filter").value || "").trim().toLowerCase();
+  const treeEl = $("#ide-tree");
+  if (!ideState.files.length) {
+    treeEl.innerHTML = `<div class="no-chats">No indexed files</div>`;
+    return;
+  }
+  if (q) {
+    const matches = ideState.files.filter((f) => f.path.toLowerCase().includes(q)).slice(0, 200);
+    treeEl.innerHTML = matches.length
+      ? matches.map((f) => `<button type="button" class="tree-file ${f.path === ideState.path ? "active" : ""}" data-path="${esc(f.path)}" title="${esc(f.path)}"><span class="f-dot ${dotClass(f.language)}"></span><span class="f-name">${esc(f.path)}</span></button>`).join("")
+      : `<div class="no-chats">No matching files</div>`;
+    return;
+  }
+
+  const root = { dirs: new Map(), files: [], count: 0, secondary: false };
+  for (const f of ideState.files) {
+    const parts = f.path.split("/");
+    let cur = root;
+    cur.count++;
+    for (let i = 0; i < parts.length - 1; i++) {
+      const seg = parts[i];
+      if (!cur.dirs.has(seg)) cur.dirs.set(seg, { name: seg, dirs: new Map(), files: [], count: 0, secondary: i === 0 && f.secondary });
+      cur = cur.dirs.get(seg);
+      cur.count++;
+    }
+    cur.files.push(f);
+  }
+
+  function renderNode(node, depth) {
+    let html = "";
+    const dirs = [...node.dirs.values()].sort((a, b) => (a.secondary - b.secondary) || a.name.localeCompare(b.name));
+    for (const d of dirs) {
+      const open = !d.secondary && depth < 1 ? "open" : "";
+      html += `<details class="tree-dir ${d.secondary ? "secondary" : ""}" ${open}>
+        <summary><span class="chev">&#9654;</span><span>${esc(d.name)}</span><span class="dir-cnt">${d.count}</span></summary>
+        <div class="tree-children">${renderNode(d, depth + 1)}</div>
+      </details>`;
+    }
+    const files = [...node.files].sort((a, b) => a.path.localeCompare(b.path));
+    for (const f of files) {
+      const fname = f.path.split("/").pop();
+      html += `<button type="button" class="tree-file ${f.path === ideState.path ? "active" : ""}" data-path="${esc(f.path)}" title="${esc(f.path)} (${f.lines} lines)"><span class="f-dot ${dotClass(f.language)}"></span><span class="f-name">${esc(fname)}</span></button>`;
+    }
+    return html;
+  }
+  treeEl.innerHTML = renderNode(root, 0);
+}
+
+$("#ide-filter").addEventListener("input", renderIdeTree);
+$("#ide-tree").addEventListener("click", (e) => {
+  const btn = e.target.closest(".tree-file");
+  if (btn) openIdeFile(btn.dataset.path);
+});
+
+async function openIdeFile(path, startLine = null, endLine = null) {
+  const repo = $("#repo").value;
+  if (!repo || !path) return;
+  try {
+    const r = await api(`/api/repos/${encodeURIComponent(repo)}/file?path=${encodeURIComponent(path)}&session_id=${encodeURIComponent(chat.id)}`);
+    ideState.repo = repo;
+    ideState.path = r.path;
+    ideState.lines = r.lines || [];
+    ideState.lang = r.language || "text";
+    ideState.selStart = startLine ? Math.max(1, Math.min(ideState.lines.length, startLine)) : null;
+    ideState.selEnd = endLine ? Math.max(ideState.selStart || 1, Math.min(ideState.lines.length, endLine)) : ideState.selStart;
+
+    $("#ide-crumb").innerHTML = `${esc(r.path)}<span class="muted">${esc(r.language)} &middot; ${r.total_lines} lines</span>`;
+    $("#ide-actions").hidden = false;
+    $("#ide-empty").hidden = true;
+    $("#ide-code-table").hidden = false;
+    $("#ide-code-body").innerHTML = ideState.lines.map((line, i) => {
+      const n = i + 1;
+      const sel = ideState.selStart && n >= ideState.selStart && n <= ideState.selEnd ? "sel" : "";
+      return `<tr data-ln="${n}" class="${sel}"><td class="ln">${n}</td><td class="cd">${highlightLine(line)}</td></tr>`;
+    }).join("");
+
+    document.querySelectorAll("#ide-tree .tree-file").forEach((b) => b.classList.toggle("active", b.dataset.path === r.path));
+    syncIdeSelectionUI();
+
+    if (ideState.selStart) {
+      const row = $(`#ide-code-body tr[data-ln="${ideState.selStart}"]`);
+      if (row) row.scrollIntoView({ block: "center", behavior: "smooth" });
+    } else {
+      $("#ide-code-scroll").scrollTop = 0;
+    }
+  } catch (err) {
+    toast("Could not load file: " + err.message);
+  }
+}
+
+function syncIdeSelectionUI() {
+  const pill = $("#ide-ctx-pill");
+  const askSel = $("#ide-ask-sel"), expSel = $("#ide-explain-sel"), clrSel = $("#ide-clear-sel");
+  if (!ideState.path) {
+    pill.hidden = true;
+    askSel.hidden = expSel.hidden = clrSel.hidden = true;
+    return;
+  }
+  const hasSel = ideState.selStart != null && ideState.selEnd != null;
+  const rangeTxt = hasSel ? (ideState.selStart === ideState.selEnd ? `L${ideState.selStart}` : `L${ideState.selStart}-L${ideState.selEnd}`) : "";
+  pill.hidden = false;
+  pill.textContent = hasSel ? `${ideState.path}:${rangeTxt}` : ideState.path;
+  pill.title = `Active context: ${pill.textContent}`;
+  askSel.hidden = expSel.hidden = clrSel.hidden = !hasSel;
+  if (hasSel) {
+    askSel.textContent = `Ask AI (${rangeTxt})`;
+    expSel.textContent = `Explain ${rangeTxt}`;
+  }
+}
+
+$("#ide-code-body").addEventListener("click", (e) => {
+  const td = e.target.closest("td.ln");
+  if (!td) return;
+  const ln = +td.parentElement.dataset.ln;
+  if (!ln) return;
+  if (e.shiftKey && ideState.selStart != null) {
+    const a = Math.min(ideState.selStart, ln), b = Math.max(ideState.selStart, ln);
+    ideState.selStart = a; ideState.selEnd = b;
+  } else if (ideState.selStart === ln && ideState.selEnd === ln) {
+    ideState.selStart = ideState.selEnd = null;
+  } else {
+    ideState.selStart = ideState.selEnd = ln;
+  }
+  document.querySelectorAll("#ide-code-body tr").forEach((tr) => {
+    const n = +tr.dataset.ln;
+    tr.classList.toggle("sel", ideState.selStart != null && n >= ideState.selStart && n <= ideState.selEnd);
+  });
+  syncIdeSelectionUI();
+});
+
+$("#ide-clear-sel").addEventListener("click", () => {
+  ideState.selStart = ideState.selEnd = null;
+  document.querySelectorAll("#ide-code-body tr.sel").forEach((tr) => tr.classList.remove("sel"));
+  syncIdeSelectionUI();
+});
+
+$("#ide-ask-sel").addEventListener("click", () => {
+  if (!ideState.path || ideState.selStart == null) return;
+  const r = `L${ideState.selStart}-L${ideState.selEnd}`;
+  qBox.value = `In ${ideState.path} ${r}: `;
+  syncComposer();
+  qBox.focus();
+});
+
+$("#ide-explain-sel").addEventListener("click", () => {
+  if (!ideState.path || ideState.selStart == null) return;
+  send(`Explain ${ideState.path} lines ${ideState.selStart}-${ideState.selEnd}`);
+});
+
+$("#ide-explain-file").addEventListener("click", () => {
+  if (!ideState.path) return;
+  send(`Explain how ${ideState.path} works and its main functions`);
+});
+
+$("#ide-copy-file").addEventListener("click", async () => {
+  if (!ideState.lines.length) return;
+  const slice = ideState.selStart != null ? ideState.lines.slice(ideState.selStart - 1, ideState.selEnd) : ideState.lines;
+  await navigator.clipboard.writeText(slice.join("\n")).catch(() => {});
+  toast(ideState.selStart != null ? `Copied lines ${ideState.selStart}-${ideState.selEnd}` : "Copied file to clipboard", 1500);
+});
+
+async function jumpToIdeFile(path, startLine = null, endLine = null) {
+  if (!$("#app").classList.contains("ide-mode")) setUiMode("ide", true);
+  else showView("chat");
+  const repo = $("#repo").value;
+  if (ideState.repo !== repo || !ideState.files.length) await loadIdeFiles(repo, false);
+  await openIdeFile(path, startLine, endLine);
+}
+
+(function initIdeResizer() {
+  const handle = $("#ide-resizer");
+  if (!handle) return;
+  const W_KEY = "xyrus.ide_chat_w";
+  const applyW = (w) => {
+    const clamped = Math.max(280, Math.min(Math.floor(window.innerWidth * 0.72), Math.round(w)));
+    document.documentElement.style.setProperty("--ide-chat-w", clamped + "px");
+    localStorage.setItem(W_KEY, String(clamped));
+  };
+  const saved = +localStorage.getItem(W_KEY);
+  if (saved >= 280) document.documentElement.style.setProperty("--ide-chat-w", saved + "px");
+
+  let dragging = false;
+  handle.addEventListener("mousedown", (e) => {
+    e.preventDefault();
+    dragging = true;
+    handle.classList.add("dragging");
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+  });
+  window.addEventListener("mousemove", (e) => {
+    if (!dragging) return;
+    applyW(window.innerWidth - e.clientX);
+  });
+  window.addEventListener("mouseup", () => {
+    if (!dragging) return;
+    dragging = false;
+    handle.classList.remove("dragging");
+    document.body.style.cursor = "";
+    document.body.style.userSelect = "";
+  });
+  handle.addEventListener("dblclick", () => applyW(410));
+})();
+
+(function initExplorerToggle() {
+  const expBtn = $("#ide-explorer-toggle"), aiBtn = $("#ide-ai-toggle");
+  const H_KEY = "xyrus.ide_explorer_hidden", A_KEY = "xyrus.ide_ai_hidden";
+  const applyExp = (hidden) => {
+    $("#app").classList.toggle("ide-explorer-hidden", hidden);
+    localStorage.setItem(H_KEY, hidden ? "1" : "0");
+  };
+  const applyAi = (hidden) => {
+    $("#app").classList.toggle("ide-ai-hidden", hidden);
+    localStorage.setItem(A_KEY, hidden ? "1" : "0");
+  };
+  if (localStorage.getItem(H_KEY) === "1") $("#app").classList.add("ide-explorer-hidden");
+  if (localStorage.getItem(A_KEY) === "1") $("#app").classList.add("ide-ai-hidden");
+  if (expBtn) expBtn.addEventListener("click", () => applyExp(!$("#app").classList.contains("ide-explorer-hidden")));
+  if (aiBtn) aiBtn.addEventListener("click", () => applyAi(!$("#app").classList.contains("ide-ai-hidden")));
+  document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b" && $("#app").classList.contains("ide-mode")) {
+      e.preventDefault();
+      if (e.shiftKey) applyAi(!$("#app").classList.contains("ide-ai-hidden"));
+      else applyExp(!$("#app").classList.contains("ide-explorer-hidden"));
+    }
+  });
+})();
+
 /* --------------------------------------------------------------- init */
 loadChats();
 chat.repo = localStorage.getItem(REPO_KEY) || "";
 renderAll();
 syncComposer();
+if (localStorage.getItem(UI_MODE_KEY) === "ide") setUiMode("ide");
 refreshAll().catch(() => toast("Could not reach the server."));
 setInterval(() => refreshStatus().catch(() => {}), 20000);

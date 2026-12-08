@@ -138,6 +138,81 @@ def _chat(system: str, user: str, num_predict: int = -1) -> str:
     return (data.get("message") or {}).get("content", "").strip()
 
 
+def _chat_stream(system: str, user: str, num_predict: int = -1):
+    """Yield text chunks from Ollama /api/chat as they are generated."""
+    url = f"{OLLAMA_BASE_URL}/api/chat"
+    payload = {
+        "model": OLLAMA_MODEL,
+        "stream": True,
+        "think": False,
+        "options": {"num_ctx": OLLAMA_NUM_CTX, "temperature": 0.2, "num_predict": num_predict},
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+    }
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=OLLAMA_TIMEOUT) as resp:
+        for raw in resp:
+            line = raw.decode("utf-8", "replace").strip()
+            if not line:
+                continue
+            try:
+                data = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            tok = (data.get("message") or {}).get("content", "")
+            if tok:
+                yield tok
+            if data.get("done"):
+                break
+
+
+def stream_answer(question: str, hits: List[Hit]):
+    if llm_available() and hits:
+        yield from _chat_stream(SYSTEM_PROMPT, f"{build_context(hits)}\n\nQuestion: {question}")
+    else:
+        yield extractive_answer(question, hits)
+
+
+def stream_repo_overview(repo_name: str, question: str, chunks: List[Chunk]):
+    if not chunks:
+        return (iter(["This repository has no indexed files matching the current filters."]), "extractive", [])
+    repo_map_xml, file_hits = build_repo_map(repo_name, chunks)
+    if llm_available():
+        gen = _chat_stream(OVERVIEW_PROMPT, f"{repo_map_xml}\n\nQuestion: {question}")
+        return (gen, f"ollama:{OLLAMA_MODEL} (repo_map)", file_hits)
+    return (iter([extractive_repo_overview(repo_name, chunks, file_hits)]), "extractive", file_hits)
+
+
+def stream_walkthrough(path: str, lines: List[str], start: int, end: int):
+    if start > len(lines):
+        yield f"`{path}` only has {len(lines)} lines, so lines {start}-{end} do not exist."
+        return
+    start, end = max(1, start), min(len(lines), end)
+    ext = path.rsplit(".", 1)[-1].lower() if "." in path else ""
+    yield f"### Line-by-line walkthrough of `{path}` (lines {start}-{end})\n\n"
+    s = start
+    while s <= end:
+        e = min(end, s + WALKTHROUGH_SECTION_LINES - 1)
+        while e < end and e - s < WALKTHROUGH_SECTION_LINES + 30 and lines[e].strip() and lines[e][:1] in (" ", "\t", ")", "]", "}"):
+            e += 1
+        section = lines[s - 1:e]
+        if any(l.strip() for l in section):
+            numbered = "\n".join(f"{n}| {l}" for n, l in enumerate(section, s))
+            yield f"#### Lines {s}-{e}\n```{ext}\n{numbered}\n```\n"
+            user = (f'<code path="{path}" lines="{s}-{e}" total_lines="{len(lines)}">\n{numbered}\n</code>\n\n'
+                    f"Explain every code line from {s} to {e} in order, using exactly the bullet format of the example.")
+            yield from _chat_stream(WALKTHROUGH_PROMPT, user)
+            yield "\n\n"
+        s = e + 1
+
+
 def generate_with_ollama(question: str, hits: List[Hit]) -> str:
     return _chat(SYSTEM_PROMPT, f"{build_context(hits)}\n\nQuestion: {question}")
 
