@@ -20,8 +20,9 @@ ALLOWED_IMPORT_ROOTS = [
     if p.strip()
 ]
 
-EMBED_MODEL = os.environ.get("CODERAG_EMBED_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
-RERANK_MODEL = os.environ.get("CODERAG_RERANK_MODEL", "cross-encoder/ms-marco-MiniLM-L-6-v2")
+OLLAMA_BASE_URL = os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/")
+EMBED_MODEL = os.environ.get("CODERAG_EMBED_MODEL", "ollama:bge-m3:latest")
+RERANK_MODEL = os.environ.get("CODERAG_RERANK_MODEL", "BAAI/bge-reranker-v2-m3")
 CLAUDE_MODEL = os.environ.get("CODERAG_CLAUDE_MODEL", "claude-opus-5-5")
 
 MAX_FILE_BYTES = 200_000

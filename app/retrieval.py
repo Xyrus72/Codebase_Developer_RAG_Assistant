@@ -95,10 +95,10 @@ def rrf(rankings: List[List[tuple]], k: int = RRF_K) -> List[tuple]:
 def rerank(idx: RepoIndex, query: str, candidates: List[tuple], n: int) -> List[tuple]:
     if not candidates:
         return []
-    pairs = [(query, idx.chunks[i].embed_text()[:2000]) for i, _ in candidates]
+    pairs = [(query, idx.chunks[i].embed_text()[:4000]) for i, _ in candidates]
     scores = get_reranker().predict(pairs, show_progress_bar=False)
-    # Combine with the fused rank a little so a confident first-stage hit is not thrown away.
-    scored = [(i, float(s) + 0.5 / (1 + r)) for r, ((i, _), s) in enumerate(zip(candidates, scores))]
+    # Small tie-breaker toward the fused rank without overpowering [0, 1] reranker probabilities.
+    scored = [(i, float(s) + 0.05 / (1 + r)) for r, ((i, _), s) in enumerate(zip(candidates, scores))]
     return sorted(scored, key=lambda kv: -kv[1])[:n]
 
 
@@ -115,7 +115,7 @@ def search(idx: RepoIndex, query: str, mode: str = "hybrid_rerank", k: int = 8,
         ranked = bm25_ranking(idx, query, allowed, k)
     else:
         fused = rrf([vector_ranking(idx, query, allowed, CANDIDATES), bm25_ranking(idx, query, allowed, CANDIDATES)])
-        ranked = rerank(idx, query, fused[:20], k) if mode == "hybrid_rerank" else fused[:k]
+        ranked = rerank(idx, query, fused[:15], k) if mode == "hybrid_rerank" else fused[:k]
     return [Hit(idx.chunks[i], s, r) for r, (i, s) in enumerate(ranked, 1)]
 
 

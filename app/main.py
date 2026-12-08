@@ -6,6 +6,7 @@ Run:  python -m uvicorn app.main:app --port 8000
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import threading
 import time
@@ -19,12 +20,21 @@ from pydantic import BaseModel, Field
 
 from . import feedback
 from .chunker import LANGUAGE_BY_EXT
-from .config import MAX_FILE_BYTES, MAX_FILES, PROJECT_ROOT, REPORTS_DIR, SAMPLE_REPO, UPLOAD_DIR
-from .generate import answer, llm_available, ollama_status
+from .config import CLONE_DIR, MAX_FILE_BYTES, MAX_FILES, PROJECT_ROOT, REPORTS_DIR, SAMPLE_REPO, UPLOAD_DIR
+from .generate import (
+    OLLAMA_MODEL,
+    answer,
+    line_range,
+    llm_available,
+    ollama_status,
+    repo_overview,
+    route_query,
+    walkthrough,
+)
 from .index import RepoIndex, registry
 from .ingest import SKIP_DIRS, TEXT_EXTS_EXTRA, load_chunks, resolve_source
 from .retrieval import MODES, Filters, locate, search
-from .security import SENSITIVE_FILENAMES, is_inside, is_sensitive_file, safe_repo_name
+from .security import SENSITIVE_FILENAMES, is_inside, is_sensitive_file, redact_secrets, safe_repo_name
 
 app = FastAPI(title="Xyrus")
 STATIC = PROJECT_ROOT / "app" / "static"
@@ -239,15 +249,74 @@ def delete_repo(name: str):
     return {"deleted": name}
 
 
+def _file_lines(idx: RepoIndex, rel_path: str) -> Optional[list]:
+    """Full, secret-redacted text of one indexed file, read from where the repo was imported from."""
+    if not any(c.path == rel_path for c in idx.chunks):
+        return None  # only files that are actually part of the index
+    roots = [UPLOAD_DIR / idx.name, CLONE_DIR / idx.name]
+    if idx.name == "sample_repo":
+        roots.insert(0, SAMPLE_REPO)
+    source = str((idx.report or {}).get("source", ""))
+    if source and not source.lower().startswith(("http", "git@", "ssh:", "file:", "uploaded")):
+        roots.append(Path(source))
+    for root in roots:
+        f = root / rel_path
+        if f.is_file() and is_inside(f, root) and not is_sensitive_file(f):
+            text, _ = redact_secrets(f.read_text(encoding="utf-8", errors="replace"))
+            return text.splitlines()
+    # Fallback: rebuild from the indexed chunks (function/method chunks keep exact line positions).
+    lines: dict = {}
+    for c in sorted(idx.chunks, key=lambda c: c.start_line):
+        if c.path == rel_path and c.symbol_type in ("function", "method", "block", "doc_section"):
+            for n, l in enumerate(c.content.splitlines(), c.start_line):
+                lines.setdefault(n, l)
+    if not lines:
+        return None
+    return [lines.get(n, "") for n in range(1, max(lines) + 1)]
+
+
+def _explicit_file(idx: RepoIndex, question: str) -> Optional[str]:
+    """Return an indexed relative path ONLY if the question explicitly mentions it."""
+    q = question.lower()
+    paths = sorted({c.path for c in idx.chunks}, key=len, reverse=True)
+    for p in paths:
+        if p.lower() in q:
+            return p
+    for p in paths:
+        if re.search(rf"(?<![\w.]){re.escape(p.rsplit('/', 1)[-1].lower())}(?![\w])", q):
+            return p
+    return None
+
+
 @app.post("/api/ask")
 def ask(body: AskIn):
     if body.mode not in MODES:
         raise HTTPException(400, f"mode must be one of {MODES}")
     idx = _get(body.repo)
     t0 = time.perf_counter()
-    hits = search(idx, body.question, body.mode, body.k, body.filters.to_filters())
-    t_retrieval = (time.perf_counter() - t0) * 1000
-    result = answer(body.question, hits)
+    filt = body.filters.to_filters()
+    explicit_path = _explicit_file(idx, body.question)
+    route = route_query(body.question, has_explicit_file=explicit_path is not None)
+
+    if route == "overview":
+        allowed_chunks = [c for c in idx.chunks if filt.allows(c)]
+        t_retrieval = (time.perf_counter() - t0) * 1000
+        result, hits = repo_overview(idx.name, body.question, allowed_chunks)
+    else:
+        hits = search(idx, body.question, body.mode, body.k, filt)
+        t_retrieval = (time.perf_counter() - t0) * 1000
+        result = None
+        if route == "walkthrough":
+            path = explicit_path or (hits[0].chunk.path if hits else None)
+            lines = _file_lines(idx, path) if path else None
+            if lines:
+                start, end = line_range(body.question) or (1, len(lines))
+                try:
+                    result = {"answer": walkthrough(path, lines, start, end), "generator": f"ollama:{OLLAMA_MODEL} (walkthrough)"}
+                except Exception as exc:
+                    result = {"answer": f"(LLM call failed: {type(exc).__name__}: {exc})", "generator": "error"}
+        if result is None:
+            result = answer(body.question, hits)
     latency = (time.perf_counter() - t0) * 1000
     feedback.log_query(idx.name, body.question, body.mode, latency, len(hits), result["generator"])
     return {**result, "citations": [h.to_dict() for h in hits],

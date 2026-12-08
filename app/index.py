@@ -13,6 +13,7 @@ import json
 import re
 import shutil
 import threading
+import urllib.request
 from dataclasses import asdict
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -22,7 +23,7 @@ import numpy as np
 from rank_bm25 import BM25Okapi
 
 from .chunker import Chunk
-from .config import EMBED_MODEL, INDEX_DIR, RERANK_MODEL
+from .config import EMBED_MODEL, INDEX_DIR, OLLAMA_BASE_URL, RERANK_MODEL
 from .ingest import IngestReport
 
 _models: Dict[str, object] = {}
@@ -30,6 +31,8 @@ _lock = threading.Lock()
 
 
 def get_embedder():
+    if EMBED_MODEL.startswith("ollama:"):
+        return None
     with _lock:
         if "embed" not in _models:
             from sentence_transformers import SentenceTransformer
@@ -45,7 +48,29 @@ def get_reranker():
         return _models["rerank"]
 
 
+def _embed_ollama(model: str, texts: List[str], batch_size: int = 32) -> np.ndarray:
+    url = f"{OLLAMA_BASE_URL}/api/embed"
+    all_vecs: List[List[float]] = []
+    for i in range(0, len(texts), batch_size):
+        batch = texts[i:i + batch_size]
+        payload = {"model": model, "input": batch, "truncate": True}
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        all_vecs.extend(data["embeddings"])
+    arr = np.asarray(all_vecs, dtype="float32")
+    norms = np.linalg.norm(arr, axis=1, keepdims=True)
+    return arr / np.maximum(norms, 1e-12)
+
+
 def embed(texts: List[str]) -> np.ndarray:
+    if EMBED_MODEL.startswith("ollama:"):
+        return _embed_ollama(EMBED_MODEL.split(":", 1)[1], texts)
     vecs = get_embedder().encode(texts, batch_size=32, normalize_embeddings=True, show_progress_bar=False)
     return np.asarray(vecs, dtype="float32")
 
@@ -100,7 +125,9 @@ class RepoIndex:
         vecs = embed([c.embed_text() for c in chunks])
         index = faiss.IndexFlatIP(vecs.shape[1])
         index.add(vecs)
-        obj = cls(report.repo, chunks, index, asdict(report))
+        report_dict = asdict(report)
+        report_dict["embed_model"] = EMBED_MODEL
+        obj = cls(report.repo, chunks, index, report_dict)
         obj.save()
         return obj
 
@@ -115,7 +142,16 @@ class RepoIndex:
         d = INDEX_DIR / name
         chunks = [Chunk(**c) for c in json.loads((d / "chunks.json").read_text(encoding="utf-8"))]
         report = json.loads((d / "report.json").read_text(encoding="utf-8"))
-        return cls(name, chunks, faiss.read_index(str(d / "vectors.faiss")), report)
+        vec_path = d / "vectors.faiss"
+        if report.get("embed_model") != EMBED_MODEL or not vec_path.exists():
+            vecs = embed([c.embed_text() for c in chunks])
+            index = faiss.IndexFlatIP(vecs.shape[1])
+            index.add(vecs)
+            report["embed_model"] = EMBED_MODEL
+            obj = cls(name, chunks, index, report)
+            obj.save()
+            return obj
+        return cls(name, chunks, faiss.read_index(str(vec_path)), report)
 
 
 class IndexRegistry:
