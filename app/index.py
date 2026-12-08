@@ -53,7 +53,8 @@ def _embed_ollama(model: str, texts: List[str], batch_size: int = 32) -> np.ndar
     all_vecs: List[List[float]] = []
     for i in range(0, len(texts), batch_size):
         batch = texts[i:i + batch_size]
-        payload = {"model": model, "input": batch, "truncate": True}
+        is_last = (i + batch_size) >= len(texts)
+        payload = {"model": model, "input": batch, "truncate": True, "keep_alive": 0 if is_last else "5m"}
         req = urllib.request.Request(
             url,
             data=json.dumps(payload).encode("utf-8"),

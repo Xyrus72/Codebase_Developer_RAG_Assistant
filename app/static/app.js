@@ -142,13 +142,55 @@ function blocks(text) {
   return html;
 }
 
+const _KW = new Set([
+  "def","class","import","from","return","if","elif","else","for","while","try","except","finally",
+  "with","as","async","await","yield","raise","pass","break","continue","lambda","in","is","not",
+  "and","or","del","global","nonlocal","assert","const","let","var","function","export","default",
+  "new","switch","case","throw","catch","typeof","instanceof","void","struct","enum","pub","fn",
+  "match","impl","use","mod","package","interface","type","extends","implements","static","public",
+  "private","protected","final","virtual","override","include","define",
+]);
+const _LIT = new Set(["None","True","False","null","true","false","undefined","self","cls","this","super"]);
+const _TOK_RE = /("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|#[^\n]*|\/\/[^\n]*|\/\*[\s\S]*?\*\/|@[A-Za-z_][\w.]*|\b0x[0-9a-fA-F]+\b|\b\d+(?:\.\d+)?\b|\b[A-Za-z_]\w*(?=\s*\()|\b[A-Z][A-Za-z0-9_]*\b|\b[A-Za-z_]\w*\b)/g;
+
+function highlightLine(line) {
+  let out = "", last = 0;
+  _TOK_RE.lastIndex = 0;
+  for (let m; (m = _TOK_RE.exec(line)); ) {
+    if (m.index > last) out += esc(line.slice(last, m.index));
+    const t = m[0];
+    let cls = "";
+    if (t.startsWith("#") || t.startsWith("//") || t.startsWith("/*")) cls = "tok-com";
+    else if (t[0] === '"' || t[0] === "'" || t[0] === "`") cls = "tok-str";
+    else if (t[0] === "@") cls = "tok-dec";
+    else if (/^\d/.test(t)) cls = "tok-num";
+    else if (_KW.has(t)) cls = "tok-kw";
+    else if (_LIT.has(t)) cls = "tok-lit";
+    else if (line[m.index + t.length] === "(") cls = "tok-fn";
+    else if (/^[A-Z]/.test(t) && /[a-z]/.test(t)) cls = "tok-cls";
+    else if (/^[A-Z][A-Z0-9_]{2,}$/.test(t)) cls = "tok-const";
+    out += cls ? `<span class="${cls}">${esc(t)}</span>` : esc(t);
+    last = m.index + t.length;
+  }
+  if (last < line.length) out += esc(line.slice(last));
+  return out;
+}
+
+function highlightCode(code) {
+  return String(code ?? "").split("\n").map((line) => {
+    const ln = line.match(/^(\s*\d+\|\s?)(.*)$/);
+    if (ln) return `<span class="tok-ln">${esc(ln[1])}</span>${highlightLine(ln[2])}`;
+    return highlightLine(line);
+  }).join("\n");
+}
+
 function renderMarkdown(text) {
   return String(text ?? "").split("```").map((part, i) => {
     if (i % 2 === 0) return blocks(part);
     let lang = "", code = part;
     const nl = part.indexOf("\n");
     if (nl !== -1 && /^[\w+#.\-]*$/.test(part.slice(0, nl).trim())) { lang = part.slice(0, nl).trim(); code = part.slice(nl + 1); }
-    return `<div class="codeblock"><div class="codehead"><span>${esc(lang || "code")}</span><button class="copy" type="button">Copy</button></div><pre><code>${esc(code.replace(/\n$/, ""))}</code></pre></div>`;
+    return `<div class="codeblock"><div class="codehead"><span>${esc(lang || "code")}</span><button class="copy" type="button">Copy</button></div><pre><code>${highlightCode(code.replace(/\n$/, ""))}</code></pre></div>`;
   }).join("");
 }
 
@@ -164,7 +206,7 @@ function renderCitations(cites, openFirst = false) {
         ${(c.flags || []).map((f) => `<span class="badge flag">${esc(f.replace(/_/g, " "))}</span>`).join("")}
         <span class="score">score ${esc(c.score)}</span>
       </summary>
-      <pre>${esc(c.content)}</pre>
+      <pre>${highlightCode(c.content)}</pre>
     </details>`).join("");
 }
 
@@ -376,7 +418,7 @@ async function send(q) {
   showPending("Searching your code…");
   const mode = $("#mode").value;
   try {
-    const r = await api("/api/ask", { method: "POST", body: JSON.stringify({ repo, question: q, mode, filters: filters() }) });
+    const r = await api("/api/ask", { method: "POST", body: JSON.stringify({ repo, question: q, mode, filters: filters(), session_id: target.id }) });
     target.messages.push({
       role: "assistant", content: r.answer, citations: r.citations, warnings: r.warnings, question: q, repo, mode,
       meta: { generator: r.generator, retrieval_ms: r.retrieval_ms, latency_ms: r.latency_ms },
@@ -663,6 +705,72 @@ async function loadDashboard() {
     ${f.recent.map((r) => `<tr><td>${esc(r.question)}</td><td>${esc(r.mode)}</td><td class="${r.rating > 0 ? "up" : "down"}">${r.rating > 0 ? "helpful" : "not helpful"}</td></tr>`).join("")}</table>` : "<p class='hint'>No feedback yet.</p>"}</div>`;
   $("#dash-out").innerHTML = html;
 }
+
+/* ------------------------------------------------------ offline STT */
+(function initSTT() {
+  const btn = $("#mic-btn");
+  if (!btn) return;
+  let recorder = null, stream = null, chunks = [], busy = false;
+
+  const stopTracks = () => { if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; } };
+
+  btn.addEventListener("click", async () => {
+    if (busy) return;
+    if (recorder && recorder.state === "recording") {
+      recorder.stop();
+      return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      toast("Microphone not supported in this browser.");
+      return;
+    }
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? "audio/webm;codecs=opus" : "";
+      recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+      chunks = [];
+      recorder.ondataavailable = (e) => { if (e.data && e.data.size > 0) chunks.push(e.data); };
+      recorder.onstop = async () => {
+        btn.classList.remove("recording");
+        btn.title = "Transcribing...";
+        stopTracks();
+        const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+        recorder = null;
+        if (blob.size < 200) { btn.title = "Voice input (offline Whisper)"; return; }
+        busy = true;
+        btn.classList.add("busy");
+        try {
+          const fd = new FormData();
+          fd.append("audio", blob, "recording.webm");
+          const r = await fetch("/api/stt", { method: "POST", body: fd });
+          const data = await r.json();
+          if (!r.ok) throw new Error(data.detail || r.statusText);
+          const txt = (data.text || "").trim();
+          if (txt) {
+            const q = $("#question");
+            q.value = q.value ? q.value.trimEnd() + " " + txt : txt;
+            q.dispatchEvent(new Event("input"));
+            q.focus();
+          } else {
+            toast("No speech detected.");
+          }
+        } catch (err) {
+          toast("STT failed: " + err.message);
+        } finally {
+          busy = false;
+          btn.classList.remove("busy");
+          btn.title = "Voice input (offline Whisper)";
+        }
+      };
+      recorder.start();
+      btn.classList.add("recording");
+      btn.title = "Click to stop recording";
+    } catch (err) {
+      stopTracks();
+      toast("Microphone access denied: " + err.message);
+    }
+  });
+})();
 
 /* --------------------------------------------------------------- init */
 loadChats();

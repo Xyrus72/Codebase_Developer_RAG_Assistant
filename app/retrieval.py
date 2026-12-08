@@ -23,6 +23,16 @@ from .index import RepoIndex, code_tokenize, embed, get_reranker
 MODES = ("vector", "bm25", "hybrid", "hybrid_rerank")
 RRF_K = 60
 CANDIDATES = 30
+SECONDARY_ROOTS = {
+    "third_party", "3rdparty", "vendor", "vendors", "external", "extern",
+    "deps", "submodules", "site-packages", "models", "checkpoints",
+    "weights", "outputs", "output", "runs", "logs",
+}
+
+
+def is_secondary_path(path: str) -> bool:
+    top = path.split("/", 1)[0].lower() if "/" in path else ""
+    return top in SECONDARY_ROOTS
 
 
 @dataclass
@@ -68,8 +78,9 @@ def _allowed_ids(idx: RepoIndex, filters: Optional[Filters]) -> np.ndarray:
     return np.array([i for i, c in enumerate(idx.chunks) if filters.allows(c)], dtype=int)
 
 
-def vector_ranking(idx: RepoIndex, query: str, allowed: np.ndarray, n: int) -> List[tuple]:
-    qv = embed([query])
+def vector_ranking(idx: RepoIndex, query: str, allowed: np.ndarray, n: int, qv: Optional[np.ndarray] = None) -> List[tuple]:
+    if qv is None:
+        qv = embed([query])
     # The repos are small, so search everything and filter afterwards.
     scores, ids = idx.vectors.search(qv, len(idx.chunks))
     allowed_set = set(allowed.tolist())
@@ -114,8 +125,14 @@ def search(idx: RepoIndex, query: str, mode: str = "hybrid_rerank", k: int = 8,
     elif mode == "bm25":
         ranked = bm25_ranking(idx, query, allowed, k)
     else:
-        fused = rrf([vector_ranking(idx, query, allowed, CANDIDATES), bm25_ranking(idx, query, allowed, CANDIDATES)])
-        ranked = rerank(idx, query, fused[:15], k) if mode == "hybrid_rerank" else fused[:k]
+        qv = embed([query])
+        lists = [vector_ranking(idx, query, allowed, CANDIDATES, qv=qv), bm25_ranking(idx, query, allowed, CANDIDATES)]
+        primary_allowed = np.array([i for i in allowed.tolist() if not is_secondary_path(idx.chunks[i].path)], dtype=int)
+        if 0 < len(primary_allowed) < len(allowed):
+            lists.append(vector_ranking(idx, query, primary_allowed, CANDIDATES, qv=qv))
+            lists.append(bm25_ranking(idx, query, primary_allowed, CANDIDATES))
+        fused = rrf(lists)
+        ranked = rerank(idx, query, fused[:18], k) if mode == "hybrid_rerank" else fused[:k]
     return [Hit(idx.chunks[i], s, r) for r, (i, s) in enumerate(ranked, 1)]
 
 

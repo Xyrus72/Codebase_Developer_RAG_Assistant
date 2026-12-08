@@ -116,7 +116,17 @@ code { font-family: var(--mono); }
 .codehead .copy { background: none; border: 0; color: #b5b5b5; font-size: 12.5px; padding: 2px 6px; border-radius: 6px; }
 .codehead .copy:hover { color: #fff; background: #3a3a3a; }
 .codeblock pre { margin: 0; padding: 14px; overflow-x: auto; }
-.codeblock pre code { background: none; padding: 0; font-size: 13.5px; line-height: 1.55; color: #e6e6e6; }
+.codeblock pre code { background: none; padding: 0; font-size: 13.5px; line-height: 1.55; color: #d4d4d4; }
+.tok-ln { color: #6e7681; user-select: none; }
+.tok-kw { color: #c586c0; font-weight: 500; }
+.tok-lit { color: #569cd6; }
+.tok-str { color: #ce9178; }
+.tok-com { color: #6a9955; font-style: italic; }
+.tok-fn { color: #dcdcaa; }
+.tok-cls { color: #4ec9b0; }
+.tok-const { color: #4fc1ff; }
+.tok-num { color: #b5cea8; }
+.tok-dec { color: #e5c07b; }
 .attach { display: flex; align-items: center; gap: 12px; background: var(--bg-elev); border-radius: 16px; padding: 12px 16px; }
 .attach .ico { width: 40px; height: 40px; border-radius: 10px; background: var(--accent); display: grid; place-items: center; color: #fff; flex-shrink: 0; }
 .attach .t { display: flex; flex-direction: column; line-height: 1.3; }
@@ -159,9 +169,12 @@ code { font-family: var(--mono); }
 .composer:focus-within { box-shadow: 0 0 0 1px #555; }
 .composer textarea { flex: 1; background: transparent; border: 0; outline: 0; resize: none; max-height: 200px; padding: 9px 6px; line-height: 1.5; font-size: 16px; }
 .composer textarea::placeholder { color: #8e8e8e; }
-.plus, .send { width: 36px; height: 36px; border-radius: 50%; border: 0; display: grid; place-items: center; flex-shrink: 0; }
-.plus { background: transparent; color: #d0d0d0; }
-.plus:hover { background: #404040; }
+.plus, .mic, .send { width: 36px; height: 36px; border-radius: 50%; border: 0; display: grid; place-items: center; flex-shrink: 0; }
+.plus, .mic { background: transparent; color: #d0d0d0; }
+.plus:hover, .mic:hover { background: #404040; }
+.mic.recording { background: #ef4444; color: #fff; animation: mic-pulse 1.2s ease-in-out infinite; }
+.mic.busy { opacity: 0.5; cursor: wait; }
+@keyframes mic-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.6); } 50% { box-shadow: 0 0 0 8px rgba(239, 68, 68, 0); } }
 .send { background: #fff; color: #000; }
 .send:disabled { background: #565656; color: #212121; cursor: default; }
 .send.busy { background: #fff; }

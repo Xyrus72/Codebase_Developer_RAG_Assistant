@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -24,17 +24,20 @@ from .config import CLONE_DIR, MAX_FILE_BYTES, MAX_FILES, PROJECT_ROOT, REPORTS_
 from .generate import (
     OLLAMA_MODEL,
     answer,
+    format_raw_lines,
     line_range,
     llm_available,
     ollama_status,
     repo_overview,
     route_query,
     walkthrough,
+    wants_raw_lines,
 )
 from .index import RepoIndex, registry
 from .ingest import SKIP_DIRS, TEXT_EXTS_EXTRA, load_chunks, resolve_source
-from .retrieval import MODES, Filters, locate, search
+from .retrieval import MODES, Filters, Hit, locate, search
 from .security import SENSITIVE_FILENAMES, is_inside, is_sensitive_file, redact_secrets, safe_repo_name
+from .stt import transcribe_bytes
 
 app = FastAPI(title="Xyrus")
 STATIC = PROJECT_ROOT / "app" / "static"
@@ -65,6 +68,7 @@ class AskIn(BaseModel):
     mode: str = "hybrid_rerank"
     k: int = Field(6, ge=1, le=20)
     filters: FilterIn = FilterIn()
+    session_id: Optional[str] = Field(None, max_length=120)
 
 
 class LocateIn(BaseModel):
@@ -283,9 +287,19 @@ def _explicit_file(idx: RepoIndex, question: str) -> Optional[str]:
         if p.lower() in q:
             return p
     for p in paths:
-        if re.search(rf"(?<![\w.]){re.escape(p.rsplit('/', 1)[-1].lower())}(?![\w])", q):
+        base = p.rsplit("/", 1)[-1].lower()
+        if ("." in base or base in TEXT_EXTS_EXTRA) and re.search(rf"(?<![\w.]){re.escape(base)}(?![\w])", q):
             return p
     return None
+
+
+_last_file: dict[tuple[str, str], str] = {}
+
+
+def _remember_file(session_id: Optional[str], repo: str, path: str) -> None:
+    if len(_last_file) > 500:
+        _last_file.pop(next(iter(_last_file)))
+    _last_file[(session_id or "default", repo)] = path
 
 
 @app.post("/api/ask")
@@ -296,6 +310,8 @@ def ask(body: AskIn):
     t0 = time.perf_counter()
     filt = body.filters.to_filters()
     explicit_path = _explicit_file(idx, body.question)
+    if explicit_path:
+        _remember_file(body.session_id, idx.name, explicit_path)
     route = route_query(body.question, has_explicit_file=explicit_path is not None)
 
     if route == "overview":
@@ -303,20 +319,40 @@ def ask(body: AskIn):
         t_retrieval = (time.perf_counter() - t0) * 1000
         result, hits = repo_overview(idx.name, body.question, allowed_chunks)
     else:
-        hits = search(idx, body.question, body.mode, body.k, filt)
-        t_retrieval = (time.perf_counter() - t0) * 1000
-        result = None
-        if route == "walkthrough":
-            path = explicit_path or (hits[0].chunk.path if hits else None)
-            lines = _file_lines(idx, path) if path else None
+        rng = line_range(body.question)
+        target_path = explicit_path or (_last_file.get((body.session_id or "default", idx.name)) if rng else None)
+        if rng and not target_path:
+            t_retrieval = (time.perf_counter() - t0) * 1000
+            hits = []
+            result = {
+                "answer": f"Please mention which file you want lines {rng[0]}-{rng[1]} from (e.g. `app/server.py L{rng[0]}-L{rng[1]}`).",
+                "generator": "direct",
+            }
+        elif rng and target_path and wants_raw_lines(body.question):
+            t_retrieval = (time.perf_counter() - t0) * 1000
+            lines = _file_lines(idx, target_path)
+            hits = [Hit(c, 1.0, 1) for c in idx.chunks if c.path == target_path][:1]
             if lines:
-                start, end = line_range(body.question) or (1, len(lines))
-                try:
-                    result = {"answer": walkthrough(path, lines, start, end), "generator": f"ollama:{OLLAMA_MODEL} (walkthrough)"}
-                except Exception as exc:
-                    result = {"answer": f"(LLM call failed: {type(exc).__name__}: {exc})", "generator": "error"}
-        if result is None:
-            result = answer(body.question, hits)
+                result = {"answer": format_raw_lines(target_path, lines, rng[0], rng[1]), "generator": "direct"}
+            else:
+                result = {"answer": f"Could not read `{target_path}`.", "generator": "direct"}
+        else:
+            hits = search(idx, body.question, body.mode, body.k, filt)
+            t_retrieval = (time.perf_counter() - t0) * 1000
+            result = None
+            if route == "walkthrough":
+                path = target_path or (hits[0].chunk.path if hits else None)
+                if path:
+                    _remember_file(body.session_id, idx.name, path)
+                lines = _file_lines(idx, path) if path else None
+                if lines:
+                    start, end = rng or (1, len(lines))
+                    try:
+                        result = {"answer": walkthrough(path, lines, start, end), "generator": f"ollama:{OLLAMA_MODEL} (walkthrough)"}
+                    except Exception as exc:
+                        result = {"answer": f"(LLM call failed: {type(exc).__name__}: {exc})", "generator": "error"}
+            if result is None:
+                result = answer(body.question, hits)
     latency = (time.perf_counter() - t0) * 1000
     feedback.log_query(idx.name, body.question, body.mode, latency, len(hits), result["generator"])
     return {**result, "citations": [h.to_dict() for h in hits],
@@ -339,6 +375,19 @@ def post_feedback(body: FeedbackIn):
     feedback.add_feedback(body.repo, body.question, body.mode, body.rating, body.comment,
                           body.citations, body.latency_ms)
     return {"ok": True}
+
+
+@app.post("/api/stt")
+async def stt(audio: UploadFile = File(...)):
+    data = await audio.read()
+    if not data:
+        raise HTTPException(400, "Empty audio")
+    if len(data) > 25 * 1024 * 1024:
+        raise HTTPException(413, "Audio file too large")
+    try:
+        return transcribe_bytes(data, audio.filename or "audio.webm")
+    except Exception as e:
+        raise HTTPException(500, f"Transcription failed: {e}")
 
 
 @app.get("/api/dashboard")
