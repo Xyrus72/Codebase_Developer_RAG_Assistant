@@ -1,4 +1,4 @@
-# Project 3 - Codebase & Developer Documentation RAG Assistant
+#Codebase  Developer  RAG Assistant
 
 An assistant that reads a software repository (code + docs) and answers developer
 questions about it, citing the exact files, functions and line ranges it used.
