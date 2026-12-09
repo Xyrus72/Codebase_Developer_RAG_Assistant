@@ -205,3 +205,26 @@ isolation, and rate limiting. Run it on `127.0.0.1` only.
 * Cross-file understanding (call graphs, "who calls X") is not modelled; adding a symbol
   reference graph would help dependency questions.
 * Re-indexing rebuilds the whole repository; incremental updates by file hash would be faster.
+
+
+
+
+
+
+First, you upload your codebase to the system. The cleaning step removes unnecessary files and redacts secrets. Then the chunker splits your code into chunks, like cards for each function, and stores them. At the same time, the system builds two indexes from those same chunks. FAISS gets vectors, which come from turning code into numbers that capture meaning. BM25 gets a keyword index. When you ask a question later, your question gets turned into a vector for FAISS. FAISS finds similar chunks by meaning, BM25 finds matching keywords. Then RRF fusion merges those two ranked lists into one list. After that, the reranker, which in your case is ms-marco-MiniLM-L-6-v2, reads your question and each snippet together as text. It then scores how well each snippet answers the question, and picks the top six. Finally, the Qwen LLM reads those six code snippets and writes the explanation you see.
+
+
+
+chunks.json = the actual code flashcards
+
+  
+bge-m3 + vectors.faiss = finds flashcards by meaning
+
+  
+BM25 = finds flashcards by exact words
+
+  
+ms-marco reranker = picks the best 6 flashcards
+
+  
+qwen2.5-coder:3b = reads those 6 flashcards and explains them to you
