@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Xyrus</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%2310a37f'/%3E%3Ctext x='16' y='22' font-size='19' font-family='Arial' font-weight='700' text-anchor='middle' fill='white'%3EX%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/static/style.css?v=4">
+  <link rel="stylesheet" href="/static/style.css?v=19">
 </head>
 <body>
 <div class="app" id="app">
@@ -24,17 +24,9 @@
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
         New chat
       </button>
-      <button class="nav-item" data-view="locate">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
-        Find implementation
-      </button>
       <button class="nav-item" data-view="projects">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
         Projects
-      </button>
-      <button class="nav-item" data-view="dash">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg>
-        Evaluation
       </button>
     </nav>
 
@@ -70,35 +62,14 @@
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
           Chat
         </button>
-        <button type="button" class="ui-tab" data-ui="ide" title="VS Code-style IDE view">
+        <button type="button" class="ui-tab" data-ui="ide" title="Code Studio — browse, edit &amp; improve code">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/><path d="M15 3v18"/></svg>
-          IDE
+          Studio
         </button>
       </div>
-      <div class="settings-wrap">
-        <button class="icon-btn" id="settings-btn" title="Search settings" aria-label="Search settings">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="9" cy="6" r="2" fill="currentColor"/><circle cx="15" cy="12" r="2" fill="currentColor"/><circle cx="8" cy="18" r="2" fill="currentColor"/></svg>
-        </button>
-        <div class="popover settings-pop" id="settings-pop" hidden>
-          <div class="pop-title">Search settings</div>
-          <label>Retrieval
-            <select id="mode">
-              <option value="hybrid_rerank">Hybrid + rerank</option>
-              <option value="hybrid">Hybrid (BM25 + vector)</option>
-              <option value="vector">Vector only</option>
-              <option value="bm25">BM25 only</option>
-            </select>
-          </label>
-          <label>Language <select id="f-lang"><option value="">Any</option></select></label>
-          <label>Symbol type
-            <select id="f-type">
-              <option value="">Any</option><option>function</option><option>method</option><option>class</option>
-              <option>module</option><option value="doc_section">doc section</option><option>block</option>
-            </select>
-          </label>
-          <label>Path <input id="f-path" placeholder="e.g. app/*"></label>
-        </div>
-      </div>
+      <button type="button" class="icon-btn" id="theme-btn" title="Switch to Light mode" aria-label="Toggle dark and light mode">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+      </button>
     </header>
 
     <!-- ===== Chat / IDE view ===== -->
@@ -106,30 +77,106 @@
       <!-- Left pane in IDE mode: File Explorer -->
       <aside class="ide-explorer" id="ide-explorer">
         <div class="ide-pane-head">
-          <span>EXPLORER</span>
-          <span class="ide-count" id="ide-file-count">0</span>
+          <div class="ide-pane-title">
+            <span>EXPLORER</span>
+            <span class="ide-count" id="ide-file-count">0</span>
+          </div>
+          <div class="ide-exp-btns">
+            <button type="button" class="ide-mini-btn" id="ide-new-file-btn" title="Create new file">+ New</button>
+            <button type="button" class="ide-mini-btn" id="ide-export-btn" title="Download project as .zip">ZIP</button>
+          </div>
         </div>
+        <form class="ide-newfile-form" id="ide-newfile-form" hidden autocomplete="off">
+          <input id="ide-newfile-input" placeholder="path/to/file.py" aria-label="New file path">
+          <div class="ide-newfile-acts">
+            <button type="submit" class="ide-btn accent">Create</button>
+            <button type="button" class="ide-btn" id="ide-newfile-cancel">Cancel</button>
+          </div>
+        </form>
         <div class="ide-filter-wrap">
           <input id="ide-filter" placeholder="Filter files…" autocomplete="off" aria-label="Filter files">
         </div>
         <div class="ide-tree" id="ide-tree"></div>
       </aside>
 
-      <!-- Middle pane in IDE mode: Code Viewer -->
+      <!-- Middle pane in IDE mode: Editable Code Editor + AI Source Editing Tool -->
       <div class="ide-editor" id="ide-editor">
         <div class="ide-editor-head">
           <div class="ide-crumb" id="ide-crumb">Select a file from the explorer</div>
           <div class="ide-actions" id="ide-actions" hidden>
+            <button type="button" class="ide-btn" id="ide-save-btn" title="Save changes to disk &amp; update index (Ctrl+S)">Save</button>
+            <button type="button" class="ide-btn" id="ide-revert-btn" title="Discard unsaved changes" hidden>Revert</button>
+            <button type="button" class="ide-btn ai-tool" id="ide-ai-tool-btn" title="Open AI Source Code Editing Tool (Ctrl+K)">&#10024; AI Edit</button>
+            <button type="button" class="ide-btn" id="ide-better-code-btn" title="Suggest &amp; preview better code for selection or file">Better Code</button>
+            <button type="button" class="ide-btn" id="ide-better-scope-btn" title="Analyze &amp; suggest better scope and features">Better Scope</button>
             <button type="button" class="ide-btn accent" id="ide-ask-sel" hidden>Ask AI</button>
             <button type="button" class="ide-btn" id="ide-explain-sel" hidden>Explain lines</button>
             <button type="button" class="ide-btn" id="ide-clear-sel" title="Clear line selection" hidden>&times;</button>
-            <button type="button" class="ide-btn" id="ide-explain-file">Explain file</button>
+            <button type="button" class="ide-btn" id="ide-explain-file">Explain</button>
             <button type="button" class="ide-btn" id="ide-copy-file">Copy</button>
+            <button type="button" class="ide-btn danger" id="ide-delete-file" title="Delete this file">Delete</button>
           </div>
         </div>
+
+        <!-- Inline AI Source Code Editing Tool (Ctrl+K) -->
+        <div class="ide-ai-bar" id="ide-ai-bar" hidden>
+          <div class="ide-ai-bar-top">
+            <span class="ide-ai-target" id="ide-ai-target">Target: whole file</span>
+            <div class="ide-ai-presets" id="ide-ai-presets">
+              <button type="button" class="ai-preset" data-action="better_code">Suggest better code</button>
+              <button type="button" class="ai-preset" data-action="fix_bugs">Fix bugs &amp; edge cases</button>
+              <button type="button" class="ai-preset" data-action="better_scope">Expand module scope</button>
+              <button type="button" class="ai-preset" data-action="add_docs">Add docs &amp; types</button>
+            </div>
+            <button type="button" class="ide-ai-close" id="ide-ai-close" title="Close AI Edit bar">&times;</button>
+          </div>
+          <form class="ide-ai-form" id="ide-ai-form" autocomplete="off">
+            <input id="ide-ai-input" placeholder="Tell AI how to edit or improve this code (e.g. 'add input validation and error handling')…">
+            <button type="submit" class="ide-btn accent" id="ide-ai-run">Generate Edit</button>
+            <button type="button" class="ide-btn warn" id="ide-ai-revert-btn" title="Restore the original file content from before the AI edit" hidden>&#8634; Revert to Original</button>
+          </form>
+          <div class="ide-ai-status" id="ide-ai-status" hidden>
+            <span class="spinner sm"></span>
+            <span id="ide-ai-status-txt">Generating improved code…</span>
+            <button type="button" class="ide-btn" id="ide-ai-cancel">Cancel</button>
+          </div>
+        </div>
+
+        <!-- Diff Preview Panel for AI Code Edits (replaces code view in-place & asks permission) -->
+        <div class="ide-diff-panel" id="ide-diff-panel" hidden>
+          <div class="ide-diff-head">
+            <div class="ide-diff-title">
+              <b id="ide-diff-heading">Permission to update code?</b>
+              <span class="ide-diff-stats" id="ide-diff-stats"></span>
+            </div>
+            <div class="ide-diff-acts">
+              <button type="button" class="ide-btn accent" id="ide-diff-apply-save">&#10003; Allow &amp; Save</button>
+              <button type="button" class="ide-btn" id="ide-diff-apply">Apply to Editor</button>
+              <button type="button" class="ide-btn danger" id="ide-diff-discard">&#10005; Decline</button>
+            </div>
+          </div>
+          <div class="ide-diff-summary" id="ide-diff-summary"></div>
+          <div class="ide-diff-body" id="ide-diff-body"></div>
+        </div>
+
         <div class="ide-code-scroll" id="ide-code-scroll">
-          <div class="ide-empty" id="ide-empty">Pick any file on the left to inspect its code, click line numbers (Shift+click for a range), and ask Xyrus directly.</div>
-          <table class="ide-code-table" id="ide-code-table" hidden><tbody id="ide-code-body"></tbody></table>
+          <div class="ide-empty" id="ide-empty">Pick any file on the left to view &amp; edit code directly, select lines, press <code>Ctrl+S</code> to save, or press <code>Ctrl+K</code> for AI code editing &amp; improvements.</div>
+          <div class="ide-editor-wrap" id="ide-editor-wrap" hidden>
+            <div class="ide-gutter" id="ide-gutter"></div>
+            <div class="ide-stage" id="ide-stage">
+              <div class="ide-sel-layer" id="ide-sel-layer" aria-hidden="true"></div>
+              <pre class="ide-hl-pre" id="ide-hl-pre" aria-hidden="true"><code id="ide-hl-code"></code></pre>
+              <textarea class="ide-code-input" id="ide-code-input" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off" aria-label="Source code editor"></textarea>
+            </div>
+          </div>
+        </div>
+
+        <div class="ide-statusbar" id="ide-statusbar" hidden>
+          <span id="ide-pos">Ln 1, Col 1</span>
+          <span id="ide-save-state">Saved &amp; indexed</span>
+          <span class="spacer"></span>
+          <span id="ide-lang-badge">text</span>
+          <span class="ide-shortcut-hint">Ctrl+S Save &middot; Ctrl+K AI Edit</span>
         </div>
       </div>
 
@@ -140,7 +187,11 @@
       <div class="chat-pane" id="chat-pane">
         <div class="ide-ai-head">
           <span>AI ASSISTANT</span>
-          <span class="ide-ctx-pill" id="ide-ctx-pill" hidden></span>
+          <div style="display:flex;align-items:center;gap:5px">
+            <span class="ide-ctx-pill" id="ide-ctx-pill" hidden></span>
+            <button type="button" class="ide-mini-btn" id="ide-ai-clear" title="Start a new chat for this project">+ New</button>
+            <button type="button" class="ide-mini-btn danger" id="ide-ai-del" title="Delete current chat">Delete</button>
+          </div>
         </div>
         <div class="scroll" id="scroll">
           <div class="empty" id="empty">
@@ -182,19 +233,6 @@
       </div>
     </section>
 
-    <!-- ===== Find implementation ===== -->
-    <section class="view" id="view-locate">
-      <div class="page">
-        <h2>Find implementation</h2>
-        <p class="hint">Exact symbol-name matches come first, followed by semantically similar code. Documentation is excluded.</p>
-        <form id="locate-form" class="row">
-          <input id="locate-q" class="grow" placeholder="Where is token verification implemented?">
-          <button type="submit" class="primary">Search</button>
-        </form>
-        <div id="locate-out"></div>
-      </div>
-    </section>
-
     <!-- ===== Projects ===== -->
     <section class="view" id="view-projects">
       <div class="page">
@@ -204,14 +242,6 @@
         </div>
         <p class="hint">Secrets are redacted and files such as <code>.env</code> or <code>*.pem</code> are skipped before indexing. Code is parsed, never executed.</p>
         <div id="repo-list"></div>
-      </div>
-    </section>
-
-    <!-- ===== Evaluation ===== -->
-    <section class="view" id="view-dash">
-      <div class="page wide">
-        <h2>Evaluation</h2>
-        <div id="dash-out"></div>
       </div>
     </section>
   </div>
@@ -239,6 +269,6 @@
 </div>
 
 <div class="toast" id="toast" hidden></div>
-<script src="/static/app.js?v=4"></script>
+<script src="/static/app.js?v=20"></script>
 </body>
 </html>

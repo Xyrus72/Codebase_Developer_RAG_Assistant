@@ -1,18 +1,18 @@
-/* Xyrus - ChatGPT-style front end for the codebase RAG backend. */
+/* Xyrus - ChatGPT-style & VS Code IDE front end for the codebase RAG & editing backend. */
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 const SAMPLE_QUESTIONS = [
   "How does borrowing a book work and what limits apply?",
   "How are late fees calculated?",
-  "How are passwords stored?",
-  "Which endpoints require authentication?",
+  "Suggest better code for bookshelf/loans.py",
+  "Suggest better scope and features for this project",
 ];
 const GENERIC_QUESTIONS = [
   "What does this project do?",
   "Explain the overall structure of this project",
-  "Where is the main entry point?",
-  "Which libraries or frameworks does it use?",
+  "Suggest better code and improvements for this codebase",
+  "Suggest better scope and new features for this project",
 ];
 
 const ICON = {
@@ -22,6 +22,25 @@ const ICON = {
   up: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10v11H3V10z"/><path d="M7 10l4-8a3 3 0 0 1 3 3v4h6a2 2 0 0 1 2 2.3l-1.4 8A2 2 0 0 1 18.6 21H7"/></svg>',
   down: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 14V3h4v11z"/><path d="M17 14l-4 8a3 3 0 0 1-3-3v-4H4a2 2 0 0 1-2-2.3l1.4-8A2 2 0 0 1 5.4 3H17"/></svg>',
 };
+
+/* ----------------------------------------------------- refusal & source check */
+const REFUSAL_RE = /(?:^\s*|\b)(?:i['’]?m\s+sorry|i\s+am\s+sorry|sorry|apologies)\b[^.!?\n]{0,90}\b(?:can['’]?t|cannot|unable\s+to|won['’]?t|not\s+able\s+to)\s+(?:assist|help|fulfill|comply|provide|answer|complete|support|generate)\b|^\s*i\s+(?:can['’]?t|cannot|am\s+unable\s+to|won['’]?t)\s+(?:assist|help|fulfill|comply|provide|support|answer)\b|^\s*as\s+an\s+ai(?:\s+language\s+model|\s+assistant)?,?\s+i\s+(?:can['’]?t|cannot|am\s+unable)\b/i;
+const UNGROUNDED_NO_ANSWER_RE = /\b(?:context|repository|codebase|snippets?)\s+(?:does\s+not|doesn['’]?t|do\s+not)\s+(?:contain|mention|include|have|provide|cover)\b|\bnot\s+(?:related|relevant)\s+to\s+(?:this|the)\s+(?:repository|codebase|project|indexed\s+code)\b|\bno\s+(?:information|code|mention)\s+(?:about|regarding|for)\b[^.!?\n]{0,60}\bin\s+the\s+(?:provided\s+)?(?:context|repository|codebase)\b/i;
+const CITE_REF_RE = /\[\d+(?:\s*,\s*\d+)*\]/;
+
+function shouldHideSources(text, citations = []) {
+  const cleaned = String(text || "").trim();
+  if (!cleaned) return true;
+  if (REFUSAL_RE.test(cleaned.slice(0, 450))) return true;
+  if (cleaned.length < 600 && UNGROUNDED_NO_ANSWER_RE.test(cleaned) && !CITE_REF_RE.test(cleaned)) {
+    const low = cleaned.toLowerCase();
+    if (Array.isArray(citations) && citations.some((c) => c.path && low.includes(String(c.path).toLowerCase()))) {
+      return false;
+    }
+    return true;
+  }
+  return false;
+}
 
 /* ------------------------------------------------------------------ api */
 async function api(path, opts = {}) {
@@ -49,11 +68,13 @@ const CHATS_KEY = "xyrus.chats.v1";
 const REPO_KEY = "xyrus.repo";
 let chats = [];
 let chat = blankChat();
-let busy = false;
-let cfg = null; // upload limits from the server
+const activeStreams = new Map(); // chat.id -> AbortController (per-chat, never locks whole UI!)
+let uploadBusy = false;
+let cfg = null;
 let reposMeta = [];
 let pendingEl = null;
 
+const isChatStreaming = (c = chat) => Boolean(c && activeStreams.has(c.id));
 const currentUiMode = () => ($("#app").classList.contains("ide-mode") ? "ide" : "chat");
 let activeChatByMode = { chat: null, ide: null };
 
@@ -65,6 +86,17 @@ function loadChats() {
   try {
     const raw = JSON.parse(localStorage.getItem(CHATS_KEY) || "[]");
     chats = Array.isArray(raw) ? raw : [];
+    // Clean up any stale streaming flag from an interrupted browser reload
+    for (const c of chats) {
+      if (Array.isArray(c.messages)) {
+        for (const m of c.messages) {
+          if (m.streaming) {
+            m.streaming = false;
+            delete m.stage;
+          }
+        }
+      }
+    }
   } catch (_) {
     chats = [];
   }
@@ -73,23 +105,31 @@ function loadChats() {
 function saveChats() {
   const slim = chats.slice(0, 40).map((c) => ({
     ...c,
-    messages: c.messages.map((m) => (m.citations
-      ? { ...m, citations: m.citations.map((x) => ({ ...x, content: String(x.content || "").slice(0, 1500) })) }
-      : m)),
+    messages: c.messages.map((m) => {
+      const cleanMsg = { ...m };
+      delete cleanMsg.streaming;
+      delete cleanMsg.stage;
+      delete cleanMsg._uid;
+      delete cleanMsg._pendingCitations;
+      delete cleanMsg._pendingWarnings;
+      if (cleanMsg.citations) {
+        cleanMsg.citations = cleanMsg.citations.map((x) => ({ ...x, content: String(x.content || "").slice(0, 1500) }));
+      }
+      return cleanMsg;
+    }),
   }));
   try {
     localStorage.setItem(CHATS_KEY, JSON.stringify(slim));
   } catch (_) {
-    // storage full: keep only the 10 newest chats without sources
     try {
       localStorage.setItem(CHATS_KEY, JSON.stringify(slim.slice(0, 10).map((c) => ({ ...c, messages: c.messages.map((m) => ({ ...m, citations: [] })) }))));
-    } catch (__) { /* give up silently; chat still works in memory */ }
+    } catch (__) { /* storage full */ }
   }
 }
 
-function ensureSaved() {
-  if (!chats.includes(chat)) chats.unshift(chat);
-  chat.updated = Date.now();
+function ensureSaved(targetChat = chat) {
+  if (!chats.includes(targetChat)) chats.unshift(targetChat);
+  targetChat.updated = Date.now();
 }
 
 /* ------------------------------------------------------------- markdown */
@@ -157,6 +197,7 @@ const _LIT = new Set(["None","True","False","null","true","false","undefined","s
 const _TOK_RE = /("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|#[^\n]*|\/\/[^\n]*|\/\*[\s\S]*?\*\/|@[A-Za-z_][\w.]*|\b0x[0-9a-fA-F]+\b|\b\d+(?:\.\d+)?\b|\b[A-Za-z_]\w*(?=\s*\()|\b[A-Z][A-Za-z0-9_]*\b|\b[A-Za-z_]\w*\b)/g;
 
 function highlightLine(line) {
+  if (line.length > 900) return esc(line);
   let out = "", last = 0;
   _TOK_RE.lastIndex = 0;
   for (let m; (m = _TOK_RE.exec(line)); ) {
@@ -193,7 +234,12 @@ function renderMarkdown(text) {
     let lang = "", code = part;
     const nl = part.indexOf("\n");
     if (nl !== -1 && /^[\w+#.\-]*$/.test(part.slice(0, nl).trim())) { lang = part.slice(0, nl).trim(); code = part.slice(nl + 1); }
-    return `<div class="codeblock"><div class="codehead"><span>${esc(lang || "code")}</span><button class="copy" type="button">Copy</button></div><pre><code>${highlightCode(code.replace(/\n$/, ""))}</code></pre></div>`;
+    const trimmed = code.replace(/\n$/, "");
+    const rawLines = trimmed.split("\n");
+    const isNumberedWalkthrough = rawLines.length > 0 && rawLines.every((l) => !l.trim() || /^\s*\d+\|\s?/.test(l));
+    const canApply = !isNumberedWalkthrough && rawLines.filter((l) => l.trim()).length >= 2;
+    const applyBtn = canApply ? `<button class="apply-ide" type="button" title="Preview &amp; apply this code in Studio">Use in Studio</button>` : "";
+    return `<div class="codeblock"><div class="codehead"><span>${esc(lang || "code")}</span><div class="codehead-acts">${applyBtn}<button class="copy" type="button">Copy</button></div></div><pre><code>${highlightCode(trimmed)}</code></pre></div>`;
   }).join("");
 }
 
@@ -207,7 +253,7 @@ function renderCitations(cites, openFirst = false) {
         <span class="badge">${esc(c.symbol_type)}</span>
         <span class="badge">${esc(c.language)}</span>
         ${(c.flags || []).map((f) => `<span class="badge flag">${esc(f.replace(/_/g, " "))}</span>`).join("")}
-        <button type="button" class="cite-open-ide" data-path="${esc(c.path)}" data-s="${c.start_line}" data-e="${c.end_line}">Open in IDE</button>
+        <button type="button" class="cite-open-ide" data-path="${esc(c.path)}" data-s="${c.start_line}" data-e="${c.end_line}">Open in Studio</button>
         <span class="score">score ${esc(c.score)}</span>
       </summary>
       <pre>${highlightCode(c.content)}</pre>
@@ -219,8 +265,6 @@ function showView(name) {
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + name));
   document.querySelectorAll(".nav-item[data-view]").forEach((b) => b.classList.toggle("active", b.dataset.view === name));
   if (name === "projects") loadProjects();
-  if (name === "dash") loadDashboard();
-  if (name === "locate") setTimeout(() => $("#locate-q").focus(), 50);
   if (name === "chat") setTimeout(() => $("#question").focus(), 50);
   closeSidebarOnMobile();
 }
@@ -236,14 +280,31 @@ $("#side-close").addEventListener("click", () => {
 $("#scrim").addEventListener("click", () => $("#app").classList.remove("side-open"));
 document.querySelectorAll(".nav-item[data-view]").forEach((b) => b.addEventListener("click", () => showView(b.dataset.view)));
 $("#nav-new").addEventListener("click", () => startNewChat());
+$("#ide-ai-clear").addEventListener("click", () => startNewChat());
+$("#ide-ai-del").addEventListener("click", () => {
+  const c = chat;
+  const ctrl = activeStreams.get(c.id);
+  if (ctrl) ctrl.abort();
+  chats = chats.filter((x) => x !== c);
+  if (activeChatByMode.chat === c) activeChatByMode.chat = null;
+  if (activeChatByMode.ide === c) activeChatByMode.ide = null;
+  saveChats();
+  const mode = currentUiMode();
+  chat = blankChat(mode);
+  chat.repo = $("#repo").value || localStorage.getItem(REPO_KEY) || "";
+  activeChatByMode[mode] = chat;
+  renderAll();
+  syncComposer();
+  toast("Chat deleted", 1600);
+});
 
 function startNewChat() {
-  if (busy) { toast("Please wait for the current answer to finish."); return; }
   const m = currentUiMode();
   chat = blankChat(m);
   chat.repo = $("#repo").value || localStorage.getItem(REPO_KEY) || "";
   activeChatByMode[m] = chat;
   renderAll();
+  syncComposer();
   showView("chat");
 }
 
@@ -253,11 +314,14 @@ function renderSidebar() {
   const mode = currentUiMode();
   const visible = chats.filter((c) => (c.mode || "chat") === mode);
   if (!visible.length) { list.innerHTML = `<div class="no-chats">No chats yet</div>`; return; }
-  list.innerHTML = visible.map((c) => `
+  list.innerHTML = visible.map((c) => {
+    const spin = isChatStreaming(c) ? `<span class="spinner sm" style="margin-left:8px"></span>` : "";
+    return `
     <div class="chat-item ${c === chat ? "active" : ""}" data-id="${esc(c.id)}">
-      <button class="title" title="${esc(c.title)}">${esc(c.title)}</button>
+      ${spin}<button class="title" title="${esc(c.title)}">${esc(c.title)}</button>
       <button class="del" title="Delete chat" aria-label="Delete chat">${ICON.trash}</button>
-    </div>`).join("");
+    </div>`;
+  }).join("");
 }
 
 $("#chat-list").addEventListener("click", (e) => {
@@ -266,21 +330,37 @@ $("#chat-list").addEventListener("click", (e) => {
   const c = chats.find((x) => x.id === item.dataset.id);
   if (!c) return;
   if (e.target.closest(".del")) {
-    if (busy && c === chat) { toast("Please wait for the current answer to finish."); return; }
+    const ctrl = activeStreams.get(c.id);
+    if (ctrl) ctrl.abort();
     chats = chats.filter((x) => x !== c);
+    if (activeChatByMode.chat === c) activeChatByMode.chat = null;
+    if (activeChatByMode.ide === c) activeChatByMode.ide = null;
     saveChats();
-    if (c === chat) { chat = blankChat(); chat.repo = $("#repo").value; }
+    if (c === chat) {
+      chat = blankChat(currentUiMode());
+      chat.repo = $("#repo").value;
+      activeChatByMode[currentUiMode()] = chat;
+    }
     renderAll();
+    syncComposer();
     return;
   }
-  if (busy) { toast("Please wait for the current answer to finish."); return; }
   chat = c;
+  activeChatByMode[currentUiMode()] = c;
   if (chat.repo && [...$("#repo").options].some((o) => o.value === chat.repo)) $("#repo").value = chat.repo;
   renderAll();
+  syncComposer();
   showView("chat");
 });
 
 /* ------------------------------------------------------------- thread */
+function formatMetaText(meta) {
+  if (!meta || !meta.generator) return "";
+  const ms = Number(meta.latency_ms || 0);
+  const dur = ms > 50 ? ` &middot; ${(ms / 1000).toFixed(1)} s` : "";
+  return `<span class="meta-txt">${esc(meta.generator)}${dur}</span>`;
+}
+
 function messageHtml(m, idx) {
   if (m.role === "user") {
     if (m.attachment) {
@@ -292,20 +372,45 @@ function messageHtml(m, idx) {
   if (m.error) {
     return `<div class="msg assistant"><div class="avatar">X</div><div class="body"><div class="answer err-msg">${esc(m.error)}</div></div></div>`;
   }
-  const warn = (m.warnings || []).includes("possible_prompt_injection")
+
+  const uidAttr = m._uid ? ` data-uid="${esc(m._uid)}"` : "";
+
+  // Live streaming state: show clear loading spinner icon, NEVER show "qwen · 0.0 s" or premature sources!
+  if (m.streaming) {
+    const stageTxt = m.stage || (m.content ? "Generating response…" : "Searching codebase…");
+    if (!m.content) {
+      return `<div class="msg assistant" data-idx="${idx}"${uidAttr}><div class="avatar">X</div><div class="body">
+        <div class="loading-row"><span class="spinner"></span><span class="status-txt">${esc(stageTxt)}</span></div>
+        <div class="answer"></div>
+      </div></div>`;
+    }
+    return `<div class="msg assistant" data-idx="${idx}"${uidAttr}><div class="avatar">X</div><div class="body">
+      <div class="answer">${renderMarkdown(m.content)}</div>
+      <div class="stream-status"><span class="spinner sm"></span><span class="status-txt">${esc(stageTxt)}</span></div>
+    </div></div>`;
+  }
+
+  const hideSrc = Boolean(m.hideSources || shouldHideSources(m.content, m.citations));
+  const warn = !hideSrc && (m.warnings || []).includes("possible_prompt_injection")
     ? `<div class="warning">One or more retrieved snippets contain text that looks like instructions to an AI (possible prompt injection). It was passed to the model as data only.</div>` : "";
-  const meta = m.meta
-    ? `<span class="meta-txt">${esc(m.meta.generator)} &middot; ${(m.meta.latency_ms / 1000).toFixed(1)} s</span>` : "";
+  const meta = formatMetaText(m.meta);
   const rating = m.rating || 0;
-  const feedback = m.question
+  const feedbackBtns = m.question
     ? `<button class="act ${rating === 1 ? "chosen" : ""}" data-act="up" title="Helpful">${ICON.up}</button>
        <button class="act ${rating === -1 ? "chosen" : ""}" data-act="down" title="Not helpful">${ICON.down}</button>` : "";
-  const sources = m.citations && m.citations.length
-    ? `<details class="sources"><summary>Sources (${m.citations.length})</summary>${renderCitations(m.citations)}</details>`
-    : (m.question ? `<p class="hint">No matching code was found. Try removing the filters in Search settings.</p>` : "");
-  return `<div class="msg assistant" data-idx="${idx}"><div class="avatar">X</div><div class="body">
+  let sources = "";
+  if (!hideSrc) {
+    if (m.citations && m.citations.length) {
+      sources = `<details class="sources"><summary>Sources</summary>${renderCitations(m.citations)}</details>`;
+    } else if (m.question) {
+      sources = `<p class="hint">No matching code was found. Try removing the filters in Search settings.</p>`;
+    }
+  }
+  const editBtn = !hideSrc && (m.intent === "code_edit" || m.intent === "improve") && m.targetFile
+    ? `<button class="act ai-edit-jump" data-act="ai-edit" title="Open ${esc(m.targetFile)} in Studio AI Edit Tool">&#10024; Edit ${esc(m.targetFile)} in Studio</button>` : "";
+  return `<div class="msg assistant" data-idx="${idx}"${uidAttr}><div class="avatar">X</div><div class="body">
     ${warn}<div class="answer">${renderMarkdown(m.content)}</div>
-    <div class="actions"><button class="act" data-act="copy" title="Copy">${ICON.copy}</button>${feedback}${meta}</div>
+    <div class="actions"><button class="act" data-act="copy" title="Copy">${ICON.copy}</button>${feedbackBtns}${editBtn}${meta}</div>
     ${sources}</div></div>`;
 }
 
@@ -319,8 +424,8 @@ function renderEmpty() {
   const repo = $("#repo").value;
   const onlySample = reposMeta.length === 0 || (reposMeta.length === 1 && reposMeta[0].repo === "sample_repo");
   $("#empty-sub").textContent = onlySample
-    ? "You are exploring the built-in sample project. Click the + button to add your own folder."
-    : repo ? `Asking about ${repo}. Use the + button to add another project.` : "";
+    ? "You are exploring the built-in sample project. Click the + button to add your own folder, or switch to Studio to edit files."
+    : repo ? `Working on ${repo}. Switch to Studio anytime to edit code directly or run AI code improvements.` : "";
   const qs = repo === "sample_repo" ? SAMPLE_QUESTIONS : GENERIC_QUESTIONS;
   $("#chips").innerHTML = qs.map((q) => `<button type="button" class="chip">${esc(q)}</button>`).join("");
 }
@@ -332,21 +437,31 @@ function renderAll() {
   scrollDown(false);
 }
 
-function scrollDown(smooth = true) {
-  const s = $("#scroll");
-  s.scrollTo({ top: s.scrollHeight, behavior: smooth ? "smooth" : "auto" });
+/* Smart non-hijacking scroll controller */
+let userScrolledUp = false;
+const scrollEl = $("#scroll");
+function isNearBottom() {
+  return scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 95;
+}
+scrollEl.addEventListener("scroll", () => {
+  userScrolledUp = !isNearBottom();
+}, { passive: true });
+
+function scrollDown(smooth = false, force = false) {
+  if (!force && userScrolledUp) return;
+  scrollEl.scrollTo({ top: scrollEl.scrollHeight, behavior: smooth ? "smooth" : "auto" });
 }
 
 function showPending(text) {
   if (!pendingEl) {
     pendingEl = document.createElement("div");
     pendingEl.className = "msg assistant";
-    pendingEl.innerHTML = `<div class="avatar">X</div><div class="body"><div class="typing"><i></i><i></i><i></i></div><span class="status-txt"></span></div>`;
+    pendingEl.innerHTML = `<div class="avatar">X</div><div class="body"><div class="loading-row"><span class="spinner"></span><span class="status-txt"></span></div></div>`;
     $("#thread").appendChild(pendingEl);
     $("#view-chat").classList.add("has-messages");
   }
-  pendingEl.querySelector(".status-txt").textContent = text || "";
-  scrollDown();
+  pendingEl.querySelector(".status-txt").textContent = text || "Working…";
+  scrollDown(false, true);
 }
 function hidePending() { if (pendingEl) { pendingEl.remove(); pendingEl = null; } }
 
@@ -366,9 +481,17 @@ $("#thread").addEventListener("click", async (e) => {
     if (c) jumpToIdeFile(c.path, c.start_line, c.end_line);
     return;
   }
+  const applyIde = e.target.closest(".apply-ide");
+  if (applyIde) {
+    const code = applyIde.closest(".codeblock").querySelector("pre code").textContent;
+    const msgEl = applyIde.closest(".msg");
+    const m = msgEl ? chat.messages[+msgEl.dataset.idx] : null;
+    await previewChatCodeInIde(code, m);
+    return;
+  }
   const cp = e.target.closest(".copy");
   if (cp) {
-    const code = cp.closest(".codeblock").querySelector("pre").innerText;
+    const code = cp.closest(".codeblock").querySelector("pre code").textContent;
     await navigator.clipboard.writeText(code).catch(() => {});
     cp.textContent = "Copied";
     setTimeout(() => (cp.textContent = "Copy"), 1500);
@@ -382,6 +505,11 @@ $("#thread").addEventListener("click", async (e) => {
   if (act.dataset.act === "copy") {
     await navigator.clipboard.writeText(m.content).catch(() => {});
     toast("Copied to clipboard", 1500);
+  } else if (act.dataset.act === "ai-edit" && m.targetFile) {
+    await jumpToIdeFile(m.targetFile);
+    toggleAiEditBar(true);
+    $("#ide-ai-input").value = m.question || "";
+    runAiEdit("custom", m.question || "");
   } else {
     const rating = act.dataset.act === "up" ? 1 : -1;
     m.rating = rating;
@@ -398,39 +526,42 @@ $("#thread").addEventListener("click", async (e) => {
 /* ------------------------------------------------------------ composer */
 const SEND_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>';
 const STOP_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
-let askController = null;
 
 const qBox = $("#question");
 function syncComposer() {
   qBox.style.height = "auto";
   qBox.style.height = Math.min(qBox.scrollHeight, 200) + "px";
   const btn = $("#send-btn");
-  if (busy && askController) {
+  if (isChatStreaming(chat)) {
     btn.disabled = false;
     btn.classList.add("busy");
-    btn.title = "Stop";
-    btn.setAttribute("aria-label", "Stop");
+    btn.title = "Stop generating";
+    btn.setAttribute("aria-label", "Stop generating");
     btn.innerHTML = STOP_ICON;
   } else {
     btn.classList.remove("busy");
     btn.title = "Send";
     btn.setAttribute("aria-label", "Send");
     btn.innerHTML = SEND_ICON;
-    btn.disabled = busy || !qBox.value.trim();
+    btn.disabled = uploadBusy || !qBox.value.trim();
   }
 }
 qBox.addEventListener("input", syncComposer);
 qBox.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("#ask-form").requestSubmit(); }
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    if (!isChatStreaming(chat)) $("#ask-form").requestSubmit();
+  }
 });
 $("#ask-form").addEventListener("submit", (e) => {
   e.preventDefault();
-  if (busy && askController) {
-    askController.abort();
+  const activeCtrl = activeStreams.get(chat.id);
+  if (activeCtrl) {
+    activeCtrl.abort();
     return;
   }
   const q = qBox.value.trim();
-  if (!q || busy) return;
+  if (!q || uploadBusy) return;
   qBox.value = "";
   syncComposer();
   send(q);
@@ -441,54 +572,132 @@ $("#chips").addEventListener("click", (e) => {
 });
 
 function filters() {
-  return { language: $("#f-lang").value || null, symbol_type: $("#f-type").value || null, path_glob: $("#f-path").value || null };
+  return { language: null, symbol_type: null, path_glob: null };
+}
+
+const STUDIO_EDIT_INTENT_RE = /\b(?:improve|better\s+code|refactor|optimize|optimise|fix|edit|modify|update|change|rewrite|clean\s+up|harden|add\s+(?:error\s+handling|validation|types|comments|docstrings|logging|tests|security)|remove|replace)\b/i;
+const STUDIO_SCOPE_ONLY_RE = /\b(?:better|future|bigger|expanded)\s+scope\b|\bproject\s+roadmap\b|\bwhat\s+(?:new\s+)?features?\b/i;
+
+function isStudioInlineEditPrompt(q) {
+  if (!q || STUDIO_SCOPE_ONLY_RE.test(q)) return false;
+  return STUDIO_EDIT_INTENT_RE.test(q);
 }
 
 async function send(q) {
-  if (busy) return;
+  if (isChatStreaming(chat) || uploadBusy) return;
   const repo = $("#repo").value;
   if (!repo) { toast("No project is ready yet. Add one with the + button."); return; }
   showView("chat");
+
+  // In Studio mode with a file open, edit/improve requests apply directly as an inline diff on the actual code lines!
+  if (currentUiMode() === "ide" && ideState.repo === repo && ideState.path && isStudioInlineEditPrompt(q)) {
+    await sendStudioInlineEdit(q, repo);
+    return;
+  }
+
   const target = chat;
   target.repo = repo;
-  ensureSaved();
+  ensureSaved(target);
   target.messages.push({ role: "user", content: q });
   if (target.title === "New chat") target.title = q.length > 46 ? q.slice(0, 46) + "…" : q;
+
+  const mode = "hybrid_rerank";
+  const uid = "m_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const assistantMsg = {
+    _uid: uid,
+    role: "assistant",
+    content: "",
+    citations: [],
+    warnings: [],
+    hideSources: false,
+    streaming: true,
+    stage: "Searching codebase…",
+    question: q,
+    repo,
+    mode,
+    meta: null,
+    _pendingCitations: [],
+    _pendingWarnings: [],
+  };
+  target.messages.push(assistantMsg);
   saveChats();
-  busy = true;
-  askController = new AbortController();
+
+  const ctrl = new AbortController();
+  activeStreams.set(target.id, ctrl);
+  userScrolledUp = false;
   syncComposer();
   renderThread();
   renderSidebar();
-  showPending("Searching your code…");
-  const mode = $("#mode").value;
-  const assistantMsg = {
-    role: "assistant", content: "", citations: [], warnings: [], question: q, repo, mode,
-    meta: { generator: "", retrieval_ms: 0, latency_ms: 0 },
-  };
-  let liveAnswerEl = null;
-  let pushed = false;
-  const ensureLiveBubble = () => {
-    if (pushed) return;
-    pushed = true;
-    hidePending();
-    target.messages.push(assistantMsg);
-    if (target === chat) {
+  scrollDown(false, true);
+
+  const tStart = performance.now();
+  let rafId = 0;
+  let lastPaint = 0;
+  let dirtyPaint = false;
+
+  const paintLive = (forceNow = false) => {
+    if (target !== chat) return;
+    const msgNode = $(`#thread .msg[data-uid="${uid}"]`);
+    if (!msgNode) {
       renderThread();
-      const nodes = $("#thread").querySelectorAll(".msg.assistant .answer");
-      liveAnswerEl = nodes[nodes.length - 1] || null;
-      scrollDown(false);
+      return;
     }
+    const bodyEl = msgNode.querySelector(".body");
+    if (!bodyEl) return;
+    if (!assistantMsg.content) {
+      bodyEl.innerHTML = `<div class="loading-row"><span class="spinner"></span><span class="status-txt">${esc(assistantMsg.stage || "Searching codebase…")}</span></div><div class="answer"></div>`;
+    } else {
+      let ansEl = bodyEl.querySelector(".answer");
+      const loadRow = bodyEl.querySelector(".loading-row");
+      if (loadRow) loadRow.remove();
+      if (!ansEl) {
+        ansEl = document.createElement("div");
+        ansEl.className = "answer";
+        bodyEl.prepend(ansEl);
+      }
+      ansEl.innerHTML = renderMarkdown(assistantMsg.content);
+      let stEl = bodyEl.querySelector(".stream-status");
+      if (!stEl) {
+        stEl = document.createElement("div");
+        stEl.className = "stream-status";
+        stEl.innerHTML = `<span class="spinner sm"></span><span class="status-txt"></span>`;
+        bodyEl.appendChild(stEl);
+      }
+      stEl.querySelector(".status-txt").textContent = assistantMsg.stage || "Generating…";
+    }
+    lastPaint = performance.now();
+    dirtyPaint = false;
+    scrollDown(false, forceNow);
   };
+
+  const scheduleLivePaint = () => {
+    dirtyPaint = true;
+    if (rafId) return;
+    const delay = Math.max(0, 45 - (performance.now() - lastPaint));
+    rafId = setTimeout(() => {
+      rafId = 0;
+      requestAnimationFrame(() => {
+        if (dirtyPaint && assistantMsg.streaming) paintLive(false);
+      });
+    }, delay);
+  };
+
+  const hasActiveIdeFile = ideState.repo === repo && ideState.path;
 
   try {
     const res = await fetch("/api/ask/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      signal: askController.signal,
+      signal: ctrl.signal,
       body: JSON.stringify({
-        repo, question: q, mode, filters: filters(), session_id: target.id,
-        active_file: ideState.repo === repo ? (ideState.path || null) : null,
+        repo,
+        question: q,
+        mode,
+        filters: filters(),
+        session_id: target.id,
+        active_file: hasActiveIdeFile ? ideState.path : null,
+        sel_start: hasActiveIdeFile ? ideState.selStart : null,
+        sel_end: hasActiveIdeFile ? ideState.selEnd : null,
       }),
     });
     if (!res.ok) {
@@ -499,6 +708,11 @@ async function send(q) {
     const decoder = new TextDecoder();
     let buf = "";
     let eventName = "message";
+    let generatorName = "";
+    let retrievalMs = 0;
+    let finalLatencyMs = 0;
+    let backendHideSources = false;
+
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
@@ -512,61 +726,176 @@ async function send(q) {
         if (!line.startsWith("data:")) continue;
         let payload;
         try { payload = JSON.parse(line.slice(5).trim()); } catch (_) { continue; }
-        if (eventName === "meta") {
-          assistantMsg.citations = payload.citations || [];
-          assistantMsg.warnings = payload.warnings || [];
-          assistantMsg.meta.generator = payload.generator || "";
-          assistantMsg.meta.retrieval_ms = payload.retrieval_ms || 0;
-          ensureLiveBubble();
+        if (eventName === "status") {
+          assistantMsg.stage = payload.stage || "Searching codebase…";
+          scheduleLivePaint();
+        } else if (eventName === "meta") {
+          assistantMsg._pendingCitations = payload.citations || [];
+          assistantMsg._pendingWarnings = payload.warnings || [];
+          generatorName = payload.generator || "";
+          retrievalMs = payload.retrieval_ms || 0;
+          assistantMsg.stage = payload.stage || "Generating response…";
+          scheduleLivePaint();
         } else if (eventName === "token") {
-          ensureLiveBubble();
           assistantMsg.content += payload.t || "";
-          if (target === chat && liveAnswerEl) {
-            liveAnswerEl.innerHTML = renderMarkdown(assistantMsg.content);
-            scrollDown(false);
-          }
+          assistantMsg.stage = "Generating…";
+          scheduleLivePaint();
         } else if (eventName === "done") {
-          assistantMsg.meta.latency_ms = payload.latency_ms || 0;
-          if (payload.generator) assistantMsg.meta.generator = payload.generator;
+          finalLatencyMs = payload.latency_ms || Math.round(performance.now() - tStart);
+          if (payload.generator) generatorName = payload.generator;
+          if (payload.hide_sources) backendHideSources = true;
+          if (payload.intent) assistantMsg.intent = payload.intent;
+          if (payload.target_file) assistantMsg.targetFile = payload.target_file;
         }
       }
     }
-    if (!pushed) {
-      assistantMsg.content = assistantMsg.content || "(No response)";
-      target.messages.push(assistantMsg);
-    }
+
+    assistantMsg.streaming = false;
+    delete assistantMsg.stage;
+    if (!assistantMsg.content) assistantMsg.content = "(No response)";
+
+    const hideSrc = Boolean(backendHideSources || shouldHideSources(assistantMsg.content, assistantMsg._pendingCitations));
+    assistantMsg.hideSources = hideSrc;
+    assistantMsg.citations = hideSrc ? [] : (assistantMsg._pendingCitations || []);
+    assistantMsg.warnings = hideSrc ? [] : (assistantMsg._pendingWarnings || []);
+    assistantMsg.meta = {
+      generator: generatorName,
+      retrieval_ms: retrievalMs,
+      latency_ms: finalLatencyMs || Math.round(performance.now() - tStart),
+    };
   } catch (err) {
+    assistantMsg.streaming = false;
+    delete assistantMsg.stage;
     if (err.name === "AbortError") {
-      if (pushed) {
-        assistantMsg.content = (assistantMsg.content ? assistantMsg.content + "\n\n" : "") + "*Stopped.*";
-      } else {
-        target.messages.push({ role: "assistant", content: "*Stopped.*" });
-      }
+      assistantMsg.content = (assistantMsg.content ? assistantMsg.content + "\n\n" : "") + "*Stopped.*";
+      assistantMsg.hideSources = shouldHideSources(assistantMsg.content, assistantMsg._pendingCitations);
+      assistantMsg.citations = assistantMsg.hideSources ? [] : (assistantMsg._pendingCitations || []);
+      assistantMsg.meta = null;
     } else {
-      target.messages.push({ role: "assistant", error: err.message });
+      assistantMsg.error = err.message;
     }
   } finally {
-    busy = false;
-    askController = null;
-    hidePending();
+    if (rafId) clearTimeout(rafId);
+    delete assistantMsg._pendingCitations;
+    delete assistantMsg._pendingWarnings;
+    activeStreams.delete(target.id);
     target.updated = Date.now();
     saveChats();
-    if (target === chat) { renderThread(); scrollDown(); }
+    if (target === chat) {
+      renderThread();
+      scrollDown(false);
+    }
+    renderSidebar();
+    syncComposer();
+  }
+}
+
+async function sendStudioInlineEdit(q, repo) {
+  const target = chat;
+  target.repo = repo;
+  ensureSaved(target);
+  target.messages.push({ role: "user", content: q });
+  if (target.title === "New chat") target.title = q.length > 46 ? q.slice(0, 46) + "…" : q;
+
+  const hasSel = ideState.selStart != null && ideState.selEnd != null;
+  const scopeTxt = hasSel ? `${ideState.path} (L${ideState.selStart}-L${ideState.selEnd})` : ideState.path;
+  const uid = "m_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const assistantMsg = {
+    _uid: uid,
+    role: "assistant",
+    content: "",
+    citations: [],
+    warnings: [],
+    hideSources: true,
+    streaming: true,
+    stage: `Preparing inline code diff for ${scopeTxt}…`,
+    question: q,
+    repo,
+    mode: "ide_edit",
+    meta: null,
+  };
+  target.messages.push(assistantMsg);
+  saveChats();
+
+  const ctrl = new AbortController();
+  activeStreams.set(target.id, ctrl);
+  userScrolledUp = false;
+  syncComposer();
+  renderThread();
+  renderSidebar();
+  scrollDown(false, true);
+
+  const snapshotPath = ideState.path;
+  const snapshotContent = ideState.content;
+  const tStart = performance.now();
+
+  try {
+    const res = await fetch(`/api/repos/${encodeURIComponent(repo)}/edit-ai`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: ctrl.signal,
+      body: JSON.stringify({
+        path: snapshotPath,
+        content: snapshotContent,
+        instruction: q,
+        action: "custom",
+        start_line: hasSel ? ideState.selStart : null,
+        end_line: hasSel ? ideState.selEnd : null,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || res.statusText);
+
+    assistantMsg.streaming = false;
+    delete assistantMsg.stage;
+    const ops = computeLineDiff(snapshotContent.replace(/\r\n/g, "\n"), data.new_content.replace(/\r\n/g, "\n"));
+    const added = ops.filter((o) => o.type === "add").length;
+    const removed = ops.filter((o) => o.type === "del").length;
+
+    if (added === 0 && removed === 0) {
+      assistantMsg.content = `No code changes were needed for \`${snapshotPath}\`.`;
+    } else {
+      assistantMsg.content = `Proposed inline update for \`${snapshotPath}\` (**+${added} / -${removed}** lines):\n\n${data.summary || "- Improved code quality."}\n\nReview the highlighted lines in the editor and click **Allow & Save**, **Apply to Editor**, or **Decline**.`;
+      if (ideState.repo !== repo || ideState.path !== snapshotPath) {
+        await openIdeFile(snapshotPath);
+      }
+      showDiffPreview(repo, snapshotPath, snapshotContent, data.new_content, data.summary || "");
+    }
+    assistantMsg.meta = {
+      generator: `${data.generator || "ollama"} (inline edit)`,
+      retrieval_ms: 0,
+      latency_ms: data.latency_ms || Math.round(performance.now() - tStart),
+    };
+  } catch (err) {
+    assistantMsg.streaming = false;
+    delete assistantMsg.stage;
+    if (err.name === "AbortError") {
+      assistantMsg.content = "*Stopped.*";
+      assistantMsg.meta = null;
+    } else {
+      assistantMsg.error = err.message;
+    }
+  } finally {
+    activeStreams.delete(target.id);
+    target.updated = Date.now();
+    saveChats();
+    if (target === chat) {
+      renderThread();
+      scrollDown(false);
+    }
     renderSidebar();
     syncComposer();
   }
 }
 
 /* --------------------------------------------------- popovers + dialogs */
-const plusPop = $("#plus-pop"), settingsPop = $("#settings-pop");
-$("#plus-btn").addEventListener("click", (e) => { e.stopPropagation(); settingsPop.hidden = true; plusPop.hidden = !plusPop.hidden; });
-$("#settings-btn").addEventListener("click", (e) => { e.stopPropagation(); plusPop.hidden = true; settingsPop.hidden = !settingsPop.hidden; });
+const plusPop = $("#plus-pop");
+$("#plus-btn").addEventListener("click", (e) => { e.stopPropagation(); plusPop.hidden = !plusPop.hidden; });
 document.addEventListener("click", (e) => {
   if (!plusPop.contains(e.target)) plusPop.hidden = true;
-  if (!settingsPop.contains(e.target)) settingsPop.hidden = true;
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") { plusPop.hidden = true; settingsPop.hidden = true; closeGitModal(); }
+  if (e.key === "Escape") { plusPop.hidden = true; closeGitModal(); }
 });
 
 function openGitModal() {
@@ -598,7 +927,7 @@ async function refreshStatus(selected) {
   } else {
     const pick = status.repos.includes(current) ? current : (status.repos.find((r) => r !== "sample_repo") || status.repos[0]);
     const html = status.repos.map((r) => `<option value="${esc(r)}" ${r === pick ? "selected" : ""}>${esc(r)}</option>`).join("");
-    if (sel.dataset.sig !== html) { sel.innerHTML = html; sel.dataset.sig = html; } // do not rebuild (and close) an open dropdown
+    if (sel.dataset.sig !== html) { sel.innerHTML = html; sel.dataset.sig = html; }
     sel.value = pick;
   }
   return status;
@@ -606,11 +935,6 @@ async function refreshStatus(selected) {
 
 async function refreshRepos() {
   reposMeta = await api("/api/repos");
-  const langs = new Set();
-  reposMeta.forEach((r) => Object.keys(r.languages).forEach((l) => langs.add(l)));
-  const keep = $("#f-lang").value;
-  $("#f-lang").innerHTML = "<option value=''>Any</option>" + [...langs].sort().map((l) => `<option>${esc(l)}</option>`).join("");
-  $("#f-lang").value = keep;
   return reposMeta;
 }
 
@@ -621,12 +945,23 @@ async function refreshAll(selected) {
   if ($("#app").classList.contains("ide-mode")) loadIdeFiles($("#repo").value);
 }
 
+function switchChatForRepo(repo, mode = currentUiMode()) {
+  const existing = chats.find((c) => c.repo === repo && (c.mode || "chat") === mode);
+  if (existing) {
+    chat = existing;
+  } else {
+    chat = blankChat(mode);
+    chat.repo = repo;
+  }
+  activeChatByMode[mode] = chat;
+}
+
 $("#repo").addEventListener("change", () => {
   const v = $("#repo").value;
   localStorage.setItem(REPO_KEY, v);
-  chat.repo = v;
-  if (chats.includes(chat)) saveChats();
-  renderEmpty();
+  switchChatForRepo(v, currentUiMode());
+  renderAll();
+  syncComposer();
   if ($("#app").classList.contains("ide-mode")) loadIdeFiles(v, true);
 });
 
@@ -640,12 +975,20 @@ async function loadProjects() {
         <small>${r.files_indexed} files &middot; ${r.chunks} chunks &middot; ${r.secrets_redacted} secrets redacted${r.injection_flags ? ` &middot; ${r.injection_flags} injection flags` : ""}</small>
         <small>${Object.entries(r.languages).map(([k, v]) => `${esc(k)} ${v}`).join(", ")}</small>
       </div>
+      <button class="ghost" data-ide="${esc(r.repo)}">Open in Studio</button>
       <button class="ghost" data-use="${esc(r.repo)}">Chat</button>
       <button class="ghost" data-del="${esc(r.repo)}">Remove</button>
     </div>`).join("") : `<p class="hint">No projects yet.</p>`;
 }
 
 $("#repo-list").addEventListener("click", async (e) => {
+  const editIde = e.target.closest("[data-ide]");
+  if (editIde) {
+    $("#repo").value = editIde.dataset.ide;
+    $("#repo").dispatchEvent(new Event("change"));
+    setUiMode("ide");
+    return;
+  }
   const use = e.target.closest("[data-use]");
   if (use) {
     $("#repo").value = use.dataset.use;
@@ -669,7 +1012,7 @@ $("#repo-list").addEventListener("click", async (e) => {
 $("#pick-folder").addEventListener("click", () => { plusPop.hidden = true; $("#folder-input").click(); });
 $("#folder-input").addEventListener("change", async (e) => {
   const files = [...e.target.files];
-  e.target.value = ""; // allow picking the same folder again
+  e.target.value = "";
   if (files.length) await uploadFolder(files);
 });
 
@@ -692,7 +1035,7 @@ function pickFiles(files) {
 }
 
 async function uploadFolder(files) {
-  if (busy) { toast("Please wait for the current task to finish."); return; }
+  if (uploadBusy) { toast("An upload is already in progress."); return; }
   if (!cfg) { try { await refreshStatus(); } catch (_) { toast("The server is not reachable."); return; } }
   const rootName = (files[0].webkitRelativePath || "folder").split("/")[0] || "folder";
   const name = rootName.replace(/[^A-Za-z0-9_-]/g, "_").replace(/^_+|_+$/g, "").slice(0, 60) || "project";
@@ -701,11 +1044,11 @@ async function uploadFolder(files) {
   if (!keep.length) { toast(`No supported code or text files found in "${rootName}".`, 5000); return; }
 
   const target = chat;
-  ensureSaved();
+  ensureSaved(target);
   target.messages.push({ role: "user", attachment: { name: rootName, files: keep.length } });
   if (target.title === "New chat") target.title = rootName;
   saveChats();
-  busy = true;
+  uploadBusy = true;
   syncComposer();
   renderThread();
   renderSidebar();
@@ -721,7 +1064,7 @@ async function uploadFolder(files) {
       const payload = [];
       for (const it of batch) {
         const content = await it.file.text();
-        if (content.includes("\u0000")) continue; // binary file
+        if (content.includes("\u0000")) continue;
         payload.push({ path: it.path, content });
       }
       const r = await api("/api/uploads", { method: "POST", body: JSON.stringify({ name, reset: first, files: payload }) });
@@ -737,16 +1080,16 @@ async function uploadFolder(files) {
       role: "assistant",
       content: `I've indexed **${rootName}**: ${rep.files_indexed} files split into ${rep.chunks} searchable pieces`
         + (rep.secrets_redacted ? `, with ${rep.secrets_redacted} secret${rep.secrets_redacted === 1 ? "" : "s"} redacted` : "")
-        + `.\n\nAsk me anything about this project, for example how a function works or where something is implemented.`,
+        + `.\n\nAsk me anything about this project, ask for **better code** or **better scope**, or switch to **IDE** mode at the top right to edit files directly.`,
     });
   } catch (err) {
     target.messages.push({ role: "assistant", error: `Could not add "${rootName}": ${err.message}` });
   } finally {
-    busy = false;
+    uploadBusy = false;
     hidePending();
     target.updated = Date.now();
     saveChats();
-    if (target === chat) { renderThread(); scrollDown(); }
+    if (target === chat) { renderThread(); scrollDown(false, true); }
     renderSidebar();
     syncComposer();
   }
@@ -757,15 +1100,15 @@ $("#import-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const btn = $("#import-go");
   btn.disabled = true;
-  $("#import-msg").innerHTML = `<p class="hint">Importing and indexing. This can take a minute for larger repositories…</p>`;
+  $("#import-msg").innerHTML = `<div class="loading-row"><span class="spinner sm"></span><span class="status-txt">Importing and indexing…</span></div>`;
   try {
     const r = await api("/api/repos/import", { method: "POST", body: JSON.stringify({ source: $("#import-src").value, name: $("#import-name").value || null }) });
     await refreshAll(r.repo);
     closeGitModal();
     $("#import-src").value = ""; $("#import-name").value = "";
-    ensureSaved();
+    ensureSaved(chat);
     chat.repo = r.repo;
-    chat.messages.push({ role: "assistant", content: `I've indexed **${r.repo}**: ${r.files_indexed} files split into ${r.chunks} searchable pieces. Ask me anything about it.` });
+    chat.messages.push({ role: "assistant", content: `I've indexed **${r.repo}**: ${r.files_indexed} files split into ${r.chunks} searchable pieces. Ask me anything about it or switch to **IDE** mode to edit its source code.` });
     if (chat.title === "New chat") chat.title = r.repo;
     saveChats();
     renderAll();
@@ -777,77 +1120,16 @@ $("#import-form").addEventListener("submit", async (e) => {
   }
 });
 
-/* ------------------------------------------------------------- locate */
-$("#locate-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const q = $("#locate-q").value.trim();
-  if (!q) return;
-  $("#locate-out").innerHTML = `<p class="hint">Searching…</p>`;
-  try {
-    const r = await api("/api/locate", { method: "POST", body: JSON.stringify({ repo: $("#repo").value, query: q }) });
-    $("#locate-out").innerHTML = `<p class="hint">${r.results.length} results in ${r.latency_ms} ms</p>` + renderCitations(r.results, true);
-  } catch (err) {
-    $("#locate-out").innerHTML = `<div class="card error">${esc(err.message)}</div>`;
-  }
-});
-
-$("#locate-out").addEventListener("click", (e) => {
-  const openBtn = e.target.closest(".cite-open-ide");
-  if (openBtn) {
-    e.preventDefault();
-    e.stopPropagation();
-    jumpToIdeFile(openBtn.dataset.path, +openBtn.dataset.s || null, +openBtn.dataset.e || null);
-  }
-});
-
-/* ---------------------------------------------------------- dashboard */
-const pct = (v) => (v == null ? "-" : (v * 100).toFixed(1) + "%");
-
-async function loadDashboard() {
-  $("#dash-out").innerHTML = `<p class="hint">Loading…</p>`;
-  let d;
-  try { d = await api("/api/dashboard"); } catch (err) { $("#dash-out").innerHTML = `<p class="error">${esc(err.message)}</p>`; return; }
-  const f = d.feedback;
-  let html = `<div class="kpis">
-    <div class="kpi"><div class="v">${f.queries}</div><div class="l">Questions asked</div></div>
-    <div class="kpi"><div class="v">${f.avg_latency_ms} ms</div><div class="l">Average latency</div></div>
-    <div class="kpi"><div class="v"><span class="up">${f.thumbs_up}</span> / <span class="down">${f.thumbs_down}</span></div><div class="l">Helpful / not helpful</div></div>
-    <div class="kpi"><div class="v">${pct(f.satisfaction)}</div><div class="l">Satisfaction</div></div>
-  </div>`;
-
-  if (d.eval) {
-    const modes = d.eval.modes;
-    const metrics = ["recall@1", "recall@3", "recall@5", "recall@10", "mrr@10", "file_recall@5"];
-    const best = {};
-    metrics.forEach((m) => (best[m] = Math.max(...modes.map((x) => x.metrics[m]))));
-    html += `<div class="card"><h3>Retrieval benchmark (${d.eval.n_questions} questions, ${esc(d.eval.repo)})</h3>
-      <table><tr><th>Mode</th>${metrics.map((m) => `<th class="num">${m}</th>`).join("")}<th class="num">avg ms</th></tr>
-      ${modes.map((x) => `<tr><td>${esc(x.mode)}</td>${metrics.map((m) => `<td class="num ${x.metrics[m] === best[m] ? "best" : ""}">${x.metrics[m].toFixed(3)}</td>`).join("")}<td class="num">${x.avg_latency_ms}</td></tr>`).join("")}
-      </table>
-      <p class="hint">Recall@k: share of questions whose expected function/section appears in the top k results. MRR: average of 1/rank of the first correct result. Generated ${esc(d.eval.generated_at)} by <code>python eval/run_eval.py</code>.</p></div>`;
-    const cats = Object.keys(modes[0].by_category);
-    html += `<div class="card"><h3>Recall@5 by question category</h3><table><tr><th>Category</th>${modes.map((x) => `<th>${esc(x.mode)}</th>`).join("")}</tr>
-      ${cats.map((c) => `<tr><td>${esc(c)}</td>${modes.map((x) => { const v = x.by_category[c]["recall@5"]; return `<td><div style="display:flex;gap:8px;align-items:center"><div class="bar"><div style="width:${v * 100}%"></div></div>${v.toFixed(2)}</div></td>`; }).join("")}</tr>`).join("")}
-      </table></div>`;
-  } else {
-    html += `<div class="card hint">No benchmark report yet. Run <code>python eval/run_eval.py</code>.</div>`;
-  }
-
-  html += `<div class="card"><h3>Recent feedback</h3>${f.recent.length ? `<table><tr><th>Question</th><th>Mode</th><th>Rating</th></tr>
-    ${f.recent.map((r) => `<tr><td>${esc(r.question)}</td><td>${esc(r.mode)}</td><td class="${r.rating > 0 ? "up" : "down"}">${r.rating > 0 ? "helpful" : "not helpful"}</td></tr>`).join("")}</table>` : "<p class='hint'>No feedback yet.</p>"}</div>`;
-  $("#dash-out").innerHTML = html;
-}
-
 /* ------------------------------------------------------ offline STT */
 (function initSTT() {
   const btn = $("#mic-btn");
   if (!btn) return;
-  let recorder = null, stream = null, chunks = [], busy = false;
+  let recorder = null, stream = null, chunks = [], sttBusy = false;
 
   const stopTracks = () => { if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; } };
 
   btn.addEventListener("click", async () => {
-    if (busy) return;
+    if (sttBusy) return;
     if (recorder && recorder.state === "recording") {
       recorder.stop();
       return;
@@ -869,7 +1151,7 @@ async function loadDashboard() {
         const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
         recorder = null;
         if (blob.size < 200) { btn.title = "Voice input (offline Whisper)"; return; }
-        busy = true;
+        sttBusy = true;
         btn.classList.add("busy");
         try {
           const fd = new FormData();
@@ -889,7 +1171,7 @@ async function loadDashboard() {
         } catch (err) {
           toast("STT failed: " + err.message);
         } finally {
-          busy = false;
+          sttBusy = false;
           btn.classList.remove("busy");
           btn.title = "Voice input (offline Whisper)";
         }
@@ -904,9 +1186,36 @@ async function loadDashboard() {
   });
 })();
 
-/* ---------------------------------------------------- VS Code IDE mode */
+/* ===================================================== Editable VS Code IDE + AI Editing Tool */
 const UI_MODE_KEY = "xyrus.ui_mode";
-const ideState = { repo: "", files: [], path: "", lines: [], lang: "", selStart: null, selEnd: null };
+const ideDrafts = new Map(); // `${repo}:${path}` -> { content, savedContent, lang, diskPath }
+const ideState = {
+  repo: "",
+  files: [],
+  path: "",
+  content: "",
+  savedContent: "",
+  lang: "text",
+  diskPath: "",
+  selStart: null,
+  selEnd: null,
+  saving: false,
+  justSavedFlash: false,
+};
+
+let aiEditCtrl = null;
+let pendingDiff = null; // { repo, path, oldContent, newContent, summary }
+const aiOriginals = new Map(); // `${repo}::${path}` -> { content, wasSaved }
+let hlDebounceTimer = null;
+let lastGutterCount = -1;
+
+const draftKey = (repo, path) => `${repo}::${path}`;
+const isIdeDirty = () => Boolean(ideState.path && ideState.content !== ideState.savedContent);
+const isPathDirty = (repo, path) => {
+  if (ideState.repo === repo && ideState.path === path) return isIdeDirty();
+  const d = ideDrafts.get(draftKey(repo, path));
+  return Boolean(d && d.content !== d.savedContent);
+};
 
 function dotClass(lang) {
   if (lang === "python") return "py";
@@ -917,24 +1226,32 @@ function dotClass(lang) {
   return "";
 }
 
+function indentUnit(lang) {
+  return ["javascript", "typescript", "html", "css", "config", "markdown"].includes(lang) ? "  " : "    ";
+}
+
 function setUiMode(mode, skipAutoOpen = false) {
   const isIde = mode === "ide";
   const next = isIde ? "ide" : "chat";
   const prev = currentUiMode();
+  const repo = $("#repo").value || localStorage.getItem(REPO_KEY) || "";
   if (prev !== next) {
     activeChatByMode[prev] = chat;
-    if (!activeChatByMode[next]) {
-      const existing = chats.find((c) => (c.mode || "chat") === next);
-      activeChatByMode[next] = existing || blankChat(next);
-      if (!activeChatByMode[next].repo) activeChatByMode[next].repo = $("#repo").value || localStorage.getItem(REPO_KEY) || "";
+    const saved = activeChatByMode[next];
+    if (saved && saved.repo === repo) {
+      chat = saved;
+    } else {
+      switchChatForRepo(repo, next);
     }
-    chat = activeChatByMode[next];
+  } else if (repo && chat.repo !== repo) {
+    switchChatForRepo(repo, next);
   }
   localStorage.setItem(UI_MODE_KEY, next);
   $("#app").classList.toggle("ide-mode", isIde);
   $("#app").classList.toggle("side-hidden", isIde);
   document.querySelectorAll("#ui-switch .ui-tab").forEach((b) => b.classList.toggle("active", b.dataset.ui === next));
   renderAll();
+  syncComposer();
   showView("chat");
   if (isIde) {
     const repo = $("#repo").value;
@@ -976,12 +1293,24 @@ async function loadIdeFiles(repo, autoOpen = true) {
 }
 
 function clearIdeEditor() {
-  ideState.path = ""; ideState.lines = []; ideState.selStart = null; ideState.selEnd = null;
+  ideState.path = "";
+  ideState.content = "";
+  ideState.savedContent = "";
+  ideState.selStart = null;
+  ideState.selEnd = null;
+  lastGutterCount = -1;
+  closeDiffPanel();
   $("#ide-crumb").textContent = "Select a file from the explorer";
   $("#ide-actions").hidden = true;
+  $("#ide-ai-bar").hidden = true;
+  $("#ide-ai-tool-btn").classList.remove("open");
   $("#ide-empty").hidden = false;
-  $("#ide-code-table").hidden = true;
-  $("#ide-code-body").innerHTML = "";
+  $("#ide-editor-wrap").hidden = true;
+  $("#ide-statusbar").hidden = true;
+  $("#ide-code-input").value = "";
+  $("#ide-hl-code").innerHTML = "";
+  $("#ide-gutter").innerHTML = "";
+  $("#ide-sel-layer").innerHTML = "";
   syncIdeSelectionUI();
 }
 
@@ -992,10 +1321,12 @@ function renderIdeTree() {
     treeEl.innerHTML = `<div class="no-chats">No indexed files</div>`;
     return;
   }
+  const dirtyBadge = (path) => (isPathDirty(ideState.repo, path) ? `<span class="dirty-dot" title="Unsaved changes"></span>` : "");
+
   if (q) {
     const matches = ideState.files.filter((f) => f.path.toLowerCase().includes(q)).slice(0, 200);
     treeEl.innerHTML = matches.length
-      ? matches.map((f) => `<button type="button" class="tree-file ${f.path === ideState.path ? "active" : ""}" data-path="${esc(f.path)}" title="${esc(f.path)}"><span class="f-dot ${dotClass(f.language)}"></span><span class="f-name">${esc(f.path)}</span></button>`).join("")
+      ? matches.map((f) => `<button type="button" class="tree-file ${f.path === ideState.path ? "active" : ""}" data-path="${esc(f.path)}" title="${esc(f.path)}"><span class="f-dot ${dotClass(f.language)}"></span><span class="f-name">${esc(f.path)}</span>${dirtyBadge(f.path)}</button>`).join("")
       : `<div class="no-chats">No matching files</div>`;
     return;
   }
@@ -1027,7 +1358,7 @@ function renderIdeTree() {
     const files = [...node.files].sort((a, b) => a.path.localeCompare(b.path));
     for (const f of files) {
       const fname = f.path.split("/").pop();
-      html += `<button type="button" class="tree-file ${f.path === ideState.path ? "active" : ""}" data-path="${esc(f.path)}" title="${esc(f.path)} (${f.lines} lines)"><span class="f-dot ${dotClass(f.language)}"></span><span class="f-name">${esc(fname)}</span></button>`;
+      html += `<button type="button" class="tree-file ${f.path === ideState.path ? "active" : ""}" data-path="${esc(f.path)}" title="${esc(f.path)} (${f.lines} lines)"><span class="f-dot ${dotClass(f.language)}"></span><span class="f-name">${esc(fname)}</span>${dirtyBadge(f.path)}</button>`;
     }
     return html;
   }
@@ -1040,36 +1371,152 @@ $("#ide-tree").addEventListener("click", (e) => {
   if (btn) openIdeFile(btn.dataset.path);
 });
 
+function persistCurrentDraft() {
+  if (ideState.repo && ideState.path) {
+    const k = draftKey(ideState.repo, ideState.path);
+    if (ideState.content !== ideState.savedContent) {
+      ideDrafts.set(k, {
+        content: ideState.content,
+        savedContent: ideState.savedContent,
+        lang: ideState.lang,
+        diskPath: ideState.diskPath,
+      });
+    } else {
+      ideDrafts.delete(k);
+    }
+  }
+}
+
+function updateIdeHeaderAndStatus() {
+  if (!ideState.path) return;
+  const lineCount = Math.max(1, ideState.content.split("\n").length);
+  const dirty = isIdeDirty();
+  let statePill = "";
+  if (dirty) statePill = `<span class="dirty-pill">&#9679; Unsaved</span>`;
+  else if (ideState.justSavedFlash) statePill = `<span class="saved-pill">&#10003; Saved &amp; indexed</span>`;
+
+  $("#ide-crumb").innerHTML = `<span title="${esc(ideState.diskPath || ideState.path)}">${esc(ideState.path)}</span>${statePill}<span class="muted">${esc(ideState.lang)} &middot; ${lineCount} lines</span>`;
+
+  const saveBtn = $("#ide-save-btn");
+  saveBtn.classList.toggle("accent", dirty);
+  saveBtn.textContent = ideState.saving ? "Saving…" : (dirty ? "Save *" : "Save");
+  saveBtn.disabled = ideState.saving;
+  $("#ide-revert-btn").hidden = !dirty || ideState.saving;
+
+  const saveStateEl = $("#ide-save-state");
+  if (ideState.saving) {
+    saveStateEl.textContent = "Saving & re-indexing…";
+    saveStateEl.className = "saved";
+  } else if (dirty) {
+    saveStateEl.textContent = "Unsaved edits (Ctrl+S to save)";
+    saveStateEl.className = "unsaved";
+  } else {
+    saveStateEl.textContent = "Saved & indexed";
+    saveStateEl.className = "saved";
+  }
+  $("#ide-lang-badge").textContent = ideState.lang || "text";
+}
+
+function renderGutterAndSelection() {
+  const lineCount = Math.max(1, ideState.content.split("\n").length);
+  const gutter = $("#ide-gutter");
+  if (lineCount !== lastGutterCount) {
+    lastGutterCount = lineCount;
+    let gHtml = "";
+    for (let n = 1; n <= lineCount; n++) {
+      const isSel = ideState.selStart != null && n >= ideState.selStart && n <= ideState.selEnd;
+      gHtml += `<div class="ide-ln${isSel ? " sel" : ""}" data-ln="${n}">${n}</div>`;
+    }
+    gutter.innerHTML = gHtml;
+  } else {
+    gutter.querySelectorAll(".ide-ln").forEach((el) => {
+      const n = +el.dataset.ln;
+      el.classList.toggle("sel", ideState.selStart != null && n >= ideState.selStart && n <= ideState.selEnd);
+    });
+  }
+
+  const selLayer = $("#ide-sel-layer");
+  if (ideState.selStart != null && ideState.selEnd != null) {
+    const topPx = 12 + (ideState.selStart - 1) * 20;
+    const heightPx = (ideState.selEnd - ideState.selStart + 1) * 20;
+    selLayer.innerHTML = `<div class="ide-sel-band" style="top:${topPx}px;height:${heightPx}px"></div>`;
+  } else {
+    selLayer.innerHTML = "";
+  }
+}
+
+function paintHighlightNow() {
+  // Trailing space after newline ensures <pre> height matches <textarea> when ending in \n
+  $("#ide-hl-code").innerHTML = highlightCode(ideState.content) + "\n ";
+}
+
+function syncEditorBuffer(newText, immediateHighlight = false) {
+  ideState.content = newText;
+  const ta = $("#ide-code-input");
+  if (ta.value !== newText) ta.value = newText;
+  ta.scrollTop = 0;
+  ta.scrollLeft = 0;
+
+  const lineCount = newText.split("\n").length;
+  if (ideState.selStart != null && ideState.selStart > lineCount) {
+    ideState.selStart = ideState.selEnd = null;
+  } else if (ideState.selEnd != null && ideState.selEnd > lineCount) {
+    ideState.selEnd = lineCount;
+  }
+
+  if (immediateHighlight || lineCount <= 1200) {
+    clearTimeout(hlDebounceTimer);
+    paintHighlightNow();
+  } else {
+    clearTimeout(hlDebounceTimer);
+    hlDebounceTimer = setTimeout(paintHighlightNow, 55);
+  }
+
+  renderGutterAndSelection();
+  persistCurrentDraft();
+  updateIdeHeaderAndStatus();
+  syncIdeSelectionUI();
+}
+
 async function openIdeFile(path, startLine = null, endLine = null) {
   const repo = $("#repo").value;
   if (!repo || !path) return;
+  persistCurrentDraft();
+  if (pendingDiff && pendingDiff.path !== path) closeDiffPanel();
   try {
     const r = await api(`/api/repos/${encodeURIComponent(repo)}/file?path=${encodeURIComponent(path)}&session_id=${encodeURIComponent(chat.id)}`);
+    const existingDraft = ideDrafts.get(draftKey(repo, r.path));
+    const diskText = typeof r.content === "string" ? r.content : (r.lines || []).join("\n");
+
     ideState.repo = repo;
     ideState.path = r.path;
-    ideState.lines = r.lines || [];
+    ideState.savedContent = diskText;
+    ideState.content = existingDraft ? existingDraft.content : diskText;
     ideState.lang = r.language || "text";
-    ideState.selStart = startLine ? Math.max(1, Math.min(ideState.lines.length, startLine)) : null;
-    ideState.selEnd = endLine ? Math.max(ideState.selStart || 1, Math.min(ideState.lines.length, endLine)) : ideState.selStart;
+    ideState.diskPath = r.disk_path || r.path;
+    ideState.justSavedFlash = false;
 
-    $("#ide-crumb").innerHTML = `${esc(r.path)}<span class="muted">${esc(r.language)} &middot; ${r.total_lines} lines</span>`;
+    const totalLines = Math.max(1, ideState.content.split("\n").length);
+    ideState.selStart = startLine ? Math.max(1, Math.min(totalLines, startLine)) : null;
+    ideState.selEnd = endLine ? Math.max(ideState.selStart || 1, Math.min(totalLines, endLine)) : ideState.selStart;
+
     $("#ide-actions").hidden = false;
     $("#ide-empty").hidden = true;
-    $("#ide-code-table").hidden = false;
-    $("#ide-code-body").innerHTML = ideState.lines.map((line, i) => {
-      const n = i + 1;
-      const sel = ideState.selStart && n >= ideState.selStart && n <= ideState.selEnd ? "sel" : "";
-      return `<tr data-ln="${n}" class="${sel}"><td class="ln">${n}</td><td class="cd">${highlightLine(line)}</td></tr>`;
-    }).join("");
+    $("#ide-editor-wrap").hidden = false;
+    $("#ide-statusbar").hidden = false;
 
-    document.querySelectorAll("#ide-tree .tree-file").forEach((b) => b.classList.toggle("active", b.dataset.path === r.path));
-    syncIdeSelectionUI();
+    lastGutterCount = -1;
+    syncEditorBuffer(ideState.content, true);
+    renderIdeTree();
+    updateCursorPosUI();
 
+    const scroller = $("#ide-code-scroll");
     if (ideState.selStart) {
-      const row = $(`#ide-code-body tr[data-ln="${ideState.selStart}"]`);
-      if (row) row.scrollIntoView({ block: "center", behavior: "smooth" });
+      const targetY = Math.max(0, 12 + (ideState.selStart - 1) * 20 - scroller.clientHeight * 0.35);
+      scroller.scrollTo({ top: targetY, behavior: "smooth" });
     } else {
-      $("#ide-code-scroll").scrollTop = 0;
+      scroller.scrollTop = 0;
+      scroller.scrollLeft = 0;
     }
   } catch (err) {
     toast("Could not load file: " + err.message);
@@ -1079,6 +1526,7 @@ async function openIdeFile(path, startLine = null, endLine = null) {
 function syncIdeSelectionUI() {
   const pill = $("#ide-ctx-pill");
   const askSel = $("#ide-ask-sel"), expSel = $("#ide-explain-sel"), clrSel = $("#ide-clear-sel");
+  const aiTarget = $("#ide-ai-target");
   if (!ideState.path) {
     pill.hidden = true;
     askSel.hidden = expSel.hidden = clrSel.hidden = true;
@@ -1094,12 +1542,116 @@ function syncIdeSelectionUI() {
     askSel.textContent = `Ask AI (${rangeTxt})`;
     expSel.textContent = `Explain ${rangeTxt}`;
   }
+  if (aiTarget) {
+    aiTarget.textContent = hasSel ? `Target: ${ideState.path} (${rangeTxt})` : `Target: ${ideState.path} (whole file)`;
+  }
+  const revBtn = $("#ide-ai-revert-btn");
+  if (revBtn) {
+    revBtn.hidden = !aiOriginals.has(draftKey(ideState.repo, ideState.path));
+  }
 }
 
-$("#ide-code-body").addEventListener("click", (e) => {
-  const td = e.target.closest("td.ln");
-  if (!td) return;
-  const ln = +td.parentElement.dataset.ln;
+/* Editor textarea interactions: typing, Tab/Shift+Tab, auto-indent Enter, cursor & text selection */
+const codeInput = $("#ide-code-input");
+
+function updateCursorPosUI() {
+  if (!ideState.path) return;
+  const pos = codeInput.selectionStart || 0;
+  const before = codeInput.value.slice(0, pos);
+  const linesBefore = before.split("\n");
+  const ln = linesBefore.length;
+  const col = linesBefore[linesBefore.length - 1].length + 1;
+  const selA = codeInput.selectionStart || 0, selB = codeInput.selectionEnd || 0;
+  if (selB > selA) {
+    const startLn = codeInput.value.slice(0, selA).split("\n").length;
+    let endSlice = codeInput.value.slice(0, selB);
+    if (endSlice.endsWith("\n") && selB > selA + 1) endSlice = endSlice.slice(0, -1);
+    const endLn = Math.max(startLn, endSlice.split("\n").length);
+    if (ideState.selStart !== startLn || ideState.selEnd !== endLn) {
+      ideState.selStart = startLn;
+      ideState.selEnd = endLn;
+      renderGutterAndSelection();
+      syncIdeSelectionUI();
+    }
+    $("#ide-pos").textContent = `Ln ${ln}, Col ${col} (${selB - selA} chars, L${startLn}-L${endLn})`;
+  } else {
+    $("#ide-pos").textContent = `Ln ${ln}, Col ${col}`;
+  }
+}
+
+codeInput.addEventListener("input", () => {
+  const wasDirty = isIdeDirty();
+  syncEditorBuffer(codeInput.value, false);
+  if (wasDirty !== isIdeDirty()) renderIdeTree();
+  updateCursorPosUI();
+});
+
+codeInput.addEventListener("scroll", () => {
+  if (codeInput.scrollTop !== 0) codeInput.scrollTop = 0;
+  if (codeInput.scrollLeft !== 0) codeInput.scrollLeft = 0;
+});
+
+["keyup", "mouseup", "click", "select"].forEach((ev) => {
+  codeInput.addEventListener(ev, updateCursorPosUI);
+});
+
+codeInput.addEventListener("keydown", (e) => {
+  if (e.key === "Tab") {
+    e.preventDefault();
+    const unit = indentUnit(ideState.lang);
+    const val = codeInput.value;
+    const start = codeInput.selectionStart;
+    const end = codeInput.selectionEnd;
+
+    if (start !== end || e.shiftKey) {
+      const lineStart = val.lastIndexOf("\n", start - 1) + 1;
+      const actualEnd = end > start && val[end - 1] === "\n" ? end - 1 : end;
+      const nextNl = val.indexOf("\n", actualEnd);
+      const lineEnd = nextNl === -1 ? val.length : nextNl;
+      const block = val.slice(lineStart, lineEnd);
+      const lines = block.split("\n");
+      const transformed = lines.map((l) => {
+        if (e.shiftKey) {
+          if (l.startsWith(unit)) return l.slice(unit.length);
+          if (l.startsWith("\t")) return l.slice(1);
+          const sp = l.match(/^ +/);
+          return sp ? l.slice(Math.min(sp[0].length, unit.length)) : l;
+        }
+        return l.length ? unit + l : l;
+      }).join("\n");
+      codeInput.value = val.slice(0, lineStart) + transformed + val.slice(lineEnd);
+      codeInput.selectionStart = lineStart;
+      codeInput.selectionEnd = lineStart + transformed.length;
+    } else {
+      codeInput.value = val.slice(0, start) + unit + val.slice(end);
+      codeInput.selectionStart = codeInput.selectionEnd = start + unit.length;
+    }
+    codeInput.dispatchEvent(new Event("input"));
+    return;
+  }
+
+  if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault();
+    const val = codeInput.value;
+    const start = codeInput.selectionStart;
+    const end = codeInput.selectionEnd;
+    const lineStart = val.lastIndexOf("\n", start - 1) + 1;
+    const curLineBefore = val.slice(lineStart, start);
+    const leading = (curLineBefore.match(/^[ \t]*/) || [""])[0];
+    const trimmedBefore = curLineBefore.trimEnd();
+    const extra = /[:{(\[]$/.test(trimmedBefore) ? indentUnit(ideState.lang) : "";
+    const insert = "\n" + leading + extra;
+    codeInput.value = val.slice(0, start) + insert + val.slice(end);
+    codeInput.selectionStart = codeInput.selectionEnd = start + insert.length;
+    codeInput.dispatchEvent(new Event("input"));
+  }
+});
+
+/* Gutter line-number selection */
+$("#ide-gutter").addEventListener("click", (e) => {
+  const lnEl = e.target.closest(".ide-ln");
+  if (!lnEl) return;
+  const ln = +lnEl.dataset.ln;
   if (!ln) return;
   if (e.shiftKey && ideState.selStart != null) {
     const a = Math.min(ideState.selStart, ln), b = Math.max(ideState.selStart, ln);
@@ -1109,19 +1661,131 @@ $("#ide-code-body").addEventListener("click", (e) => {
   } else {
     ideState.selStart = ideState.selEnd = ln;
   }
-  document.querySelectorAll("#ide-code-body tr").forEach((tr) => {
-    const n = +tr.dataset.ln;
-    tr.classList.toggle("sel", ideState.selStart != null && n >= ideState.selStart && n <= ideState.selEnd);
-  });
+  renderGutterAndSelection();
   syncIdeSelectionUI();
 });
 
 $("#ide-clear-sel").addEventListener("click", () => {
   ideState.selStart = ideState.selEnd = null;
-  document.querySelectorAll("#ide-code-body tr.sel").forEach((tr) => tr.classList.remove("sel"));
+  if (codeInput.selectionStart !== codeInput.selectionEnd) {
+    codeInput.selectionEnd = codeInput.selectionStart;
+  }
+  renderGutterAndSelection();
   syncIdeSelectionUI();
+  updateCursorPosUI();
 });
 
+/* Save, Revert, Create, Delete, and Export ZIP */
+async function saveIdeFile() {
+  if (!ideState.repo || !ideState.path || ideState.saving) return;
+  ideState.saving = true;
+  updateIdeHeaderAndStatus();
+  try {
+    const r = await api(`/api/repos/${encodeURIComponent(ideState.repo)}/file`, {
+      method: "PUT",
+      body: JSON.stringify({ path: ideState.path, content: ideState.content }),
+    });
+    ideState.savedContent = ideState.content;
+    ideState.diskPath = r.disk_path || ideState.diskPath;
+    ideState.justSavedFlash = true;
+    ideDrafts.delete(draftKey(ideState.repo, ideState.path));
+    const entry = ideState.files.find((f) => f.path === ideState.path);
+    if (entry) entry.lines = r.total_lines;
+    else await loadIdeFiles(ideState.repo, false);
+    renderIdeTree();
+    toast(`Saved ${ideState.path} & updated RAG index`, 2200);
+    setTimeout(() => {
+      ideState.justSavedFlash = false;
+      updateIdeHeaderAndStatus();
+    }, 2500);
+  } catch (err) {
+    toast("Save failed: " + err.message, 4500);
+  } finally {
+    ideState.saving = false;
+    updateIdeHeaderAndStatus();
+  }
+}
+
+$("#ide-save-btn").addEventListener("click", saveIdeFile);
+
+$("#ide-revert-btn").addEventListener("click", () => {
+  if (!isIdeDirty()) return;
+  if (!confirm(`Discard unsaved changes in ${ideState.path}?`)) return;
+  ideDrafts.delete(draftKey(ideState.repo, ideState.path));
+  syncEditorBuffer(ideState.savedContent, true);
+  renderIdeTree();
+  toast("Reverted to saved file", 1800);
+});
+
+$("#ide-new-file-btn").addEventListener("click", () => {
+  const form = $("#ide-newfile-form");
+  form.hidden = !form.hidden;
+  if (!form.hidden) {
+    const dirPrefix = ideState.path && ideState.path.includes("/") ? ideState.path.slice(0, ideState.path.lastIndexOf("/") + 1) : "";
+    const inp = $("#ide-newfile-input");
+    inp.value = dirPrefix;
+    inp.focus();
+    inp.setSelectionRange(dirPrefix.length, dirPrefix.length);
+  }
+});
+
+$("#ide-newfile-cancel").addEventListener("click", () => {
+  $("#ide-newfile-form").hidden = true;
+});
+
+$("#ide-newfile-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const repo = $("#repo").value;
+  const rawPath = ($("#ide-newfile-input").value || "").trim().replace(/\\/g, "/").replace(/^\/+/, "");
+  if (!repo || !rawPath) return;
+  try {
+    const r = await api(`/api/repos/${encodeURIComponent(repo)}/file`, {
+      method: "PUT",
+      body: JSON.stringify({ path: rawPath, content: "", create_only: true }),
+    });
+    $("#ide-newfile-form").hidden = true;
+    $("#ide-newfile-input").value = "";
+    await loadIdeFiles(repo, false);
+    await openIdeFile(r.path);
+    codeInput.focus();
+    toast(`Created ${r.path}`, 2000);
+  } catch (err) {
+    toast(err.message, 4000);
+  }
+});
+
+$("#ide-delete-file").addEventListener("click", async () => {
+  if (!ideState.repo || !ideState.path) return;
+  if (!confirm(`Delete "${ideState.path}" from disk and remove it from the index?`)) return;
+  const victim = ideState.path;
+  closeDiffPanel();
+  try {
+    await api(`/api/repos/${encodeURIComponent(ideState.repo)}/file?path=${encodeURIComponent(victim)}`, { method: "DELETE" });
+    ideDrafts.delete(draftKey(ideState.repo, victim));
+    aiOriginals.delete(draftKey(ideState.repo, victim));
+    ideState.path = "";
+    await loadIdeFiles(ideState.repo, true);
+    toast(`Deleted ${victim}`, 2200);
+  } catch (err) {
+    toast("Delete failed: " + err.message, 4000);
+  }
+});
+
+$("#ide-export-btn").addEventListener("click", () => {
+  const repo = $("#repo").value;
+  if (!repo) { toast("Select a project first."); return; }
+  if (isIdeDirty() && !confirm("You have unsaved changes in the open file. Export saved files anyway? (Cancel to press Ctrl+S first)")) {
+    return;
+  }
+  const a = document.createElement("a");
+  a.href = `/api/repos/${encodeURIComponent(repo)}/download`;
+  a.download = `${repo}.zip`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+});
+
+/* IDE Quick Chat Actions */
 $("#ide-ask-sel").addEventListener("click", () => {
   if (!ideState.path || ideState.selStart == null) return;
   const r = `L${ideState.selStart}-L${ideState.selEnd}`;
@@ -1140,12 +1804,306 @@ $("#ide-explain-file").addEventListener("click", () => {
   send(`Explain how ${ideState.path} works and its main functions`);
 });
 
+$("#ide-better-scope-btn").addEventListener("click", () => {
+  if ($("#app").classList.contains("ide-ai-hidden")) {
+    $("#ide-ai-toggle").click();
+  }
+  if (ideState.path) {
+    send(`Suggest better scope, missing features, and architectural improvements for ${ideState.path} and this project`);
+  } else {
+    send("Suggest better scope, high-impact features, and architectural upgrades for this project");
+  }
+});
+
 $("#ide-copy-file").addEventListener("click", async () => {
-  if (!ideState.lines.length) return;
-  const slice = ideState.selStart != null ? ideState.lines.slice(ideState.selStart - 1, ideState.selEnd) : ideState.lines;
+  const lines = ideState.content.split("\n");
+  if (!lines.length) return;
+  const slice = ideState.selStart != null ? lines.slice(ideState.selStart - 1, ideState.selEnd) : lines;
   await navigator.clipboard.writeText(slice.join("\n")).catch(() => {});
   toast(ideState.selStart != null ? `Copied lines ${ideState.selStart}-${ideState.selEnd}` : "Copied file to clipboard", 1500);
 });
+
+/* ===================================================== AI Source Code Editing Tool & Unified Diff */
+function toggleAiEditBar(forceOpen = null) {
+  if (!ideState.path) {
+    toast("Open a file first to use the AI Code Editor.");
+    return;
+  }
+  const bar = $("#ide-ai-bar");
+  const open = forceOpen !== null ? forceOpen : bar.hidden;
+  bar.hidden = !open;
+  $("#ide-ai-tool-btn").classList.toggle("open", open);
+  syncIdeSelectionUI();
+  if (open) setTimeout(() => $("#ide-ai-input").focus(), 30);
+}
+
+$("#ide-ai-tool-btn").addEventListener("click", () => toggleAiEditBar());
+$("#ide-ai-close").addEventListener("click", () => toggleAiEditBar(false));
+
+$("#ide-better-code-btn").addEventListener("click", () => {
+  toggleAiEditBar(true);
+  runAiEdit("better_code", $("#ide-ai-input").value.trim());
+});
+
+$("#ide-ai-presets").addEventListener("click", (e) => {
+  const p = e.target.closest(".ai-preset");
+  if (!p) return;
+  runAiEdit(p.dataset.action, $("#ide-ai-input").value.trim());
+});
+
+$("#ide-ai-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const instr = $("#ide-ai-input").value.trim();
+  if (!instr) {
+    runAiEdit("better_code", "");
+  } else {
+    runAiEdit("custom", instr);
+  }
+});
+
+$("#ide-ai-cancel").addEventListener("click", () => {
+  if (aiEditCtrl) aiEditCtrl.abort();
+});
+
+async function runAiEdit(action = "better_code", instruction = "") {
+  if (!ideState.repo || !ideState.path) return;
+  if (aiEditCtrl) aiEditCtrl.abort();
+  aiEditCtrl = new AbortController();
+
+  const statusRow = $("#ide-ai-status");
+  const runBtn = $("#ide-ai-run");
+  statusRow.hidden = false;
+  runBtn.disabled = true;
+  const hasSel = ideState.selStart != null && ideState.selEnd != null;
+  const scopeLabel = hasSel ? `${ideState.path} (L${ideState.selStart}-L${ideState.selEnd})` : ideState.path;
+  $("#ide-ai-status-txt").textContent = `AI is crafting improved code for ${scopeLabel}…`;
+
+  const snapshotRepo = ideState.repo;
+  const snapshotPath = ideState.path;
+  const snapshotContent = ideState.content;
+
+  try {
+    const res = await fetch(`/api/repos/${encodeURIComponent(snapshotRepo)}/edit-ai`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: aiEditCtrl.signal,
+      body: JSON.stringify({
+        path: snapshotPath,
+        content: snapshotContent,
+        instruction: instruction || null,
+        action,
+        start_line: hasSel ? ideState.selStart : null,
+        end_line: hasSel ? ideState.selEnd : null,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || res.statusText);
+
+    if (ideState.repo !== snapshotRepo || ideState.path !== snapshotPath) {
+      await openIdeFile(snapshotPath);
+    }
+    showDiffPreview(snapshotRepo, snapshotPath, snapshotContent, data.new_content, data.summary || "Proposed AI improvements:");
+  } catch (err) {
+    if (err.name !== "AbortError") {
+      toast("AI Edit: " + err.message, 4500);
+    }
+  } finally {
+    aiEditCtrl = null;
+    statusRow.hidden = true;
+    runBtn.disabled = false;
+  }
+}
+
+/* Clean LCS Line Diff Builder with context collapsing */
+function computeLineDiff(oldText, newText) {
+  const a = oldText.split("\n");
+  const b = newText.split("\n");
+  // Trim common prefix & suffix fast so even 2,000-line files diff instantaneously!
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  let endA = a.length - 1, endB = b.length - 1;
+  while (endA >= start && endB >= start && a[endA] === b[endB]) { endA--; endB--; }
+
+  const midA = a.slice(start, endA + 1);
+  const midB = b.slice(start, endB + 1);
+  const ops = [];
+  for (let i = 0; i < start; i++) ops.push({ type: "ctx", line: a[i], oldLn: i + 1, newLn: i + 1 });
+
+  if (midA.length * midB.length <= 220_000) {
+    const m = midA.length, n = midB.length;
+    const dp = Array.from({ length: m + 1 }, () => new Uint16Array(n + 1));
+    for (let i = m - 1; i >= 0; i--) {
+      for (let j = n - 1; j >= 0; j--) {
+        dp[i][j] = midA[i] === midB[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+      }
+    }
+    let i = 0, j = 0;
+    while (i < m && j < n) {
+      if (midA[i] === midB[j]) {
+        ops.push({ type: "ctx", line: midA[i], oldLn: start + i + 1, newLn: start + j + 1 });
+        i++; j++;
+      } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+        ops.push({ type: "del", line: midA[i], oldLn: start + i + 1, newLn: null });
+        i++;
+      } else {
+        ops.push({ type: "add", line: midB[j], oldLn: null, newLn: start + j + 1 });
+        j++;
+      }
+    }
+    while (i < m) { ops.push({ type: "del", line: midA[i], oldLn: start + i + 1, newLn: null }); i++; }
+    while (j < n) { ops.push({ type: "add", line: midB[j], oldLn: null, newLn: start + j + 1 }); j++; }
+  } else {
+    midA.forEach((l, i) => ops.push({ type: "del", line: l, oldLn: start + i + 1, newLn: null }));
+    midB.forEach((l, j) => ops.push({ type: "add", line: l, oldLn: null, newLn: start + j + 1 }));
+  }
+
+  const tailLen = a.length - 1 - endA;
+  for (let k = 0; k < tailLen; k++) {
+    ops.push({ type: "ctx", line: a[endA + 1 + k], oldLn: endA + 2 + k, newLn: endB + 2 + k });
+  }
+  return ops;
+}
+
+function showDiffPreview(repo, path, oldContent, newContent, summaryMd) {
+  if (oldContent.replace(/\r\n/g, "\n") === newContent.replace(/\r\n/g, "\n")) {
+    toast("The code already matches the suggested version (no diff).", 3000);
+    return;
+  }
+  pendingDiff = { repo, path, oldContent, newContent };
+  const ops = computeLineDiff(oldContent.replace(/\r\n/g, "\n"), newContent.replace(/\r\n/g, "\n"));
+  const added = ops.filter((o) => o.type === "add").length;
+  const removed = ops.filter((o) => o.type === "del").length;
+
+  $("#ide-diff-heading").textContent = `Permission to update ${path}?`;
+  $("#ide-diff-stats").innerHTML = `<span class="add">+${added}</span><span class="del">-${removed}</span>`;
+  $("#ide-diff-summary").innerHTML = renderMarkdown(summaryMd || "");
+
+  // Render the ACTUAL full file lines with changed lines highlighted in-place and an inline permission bar right at the first change!
+  let html = "";
+  let firstChangeInserted = false;
+  for (let i = 0; i < ops.length; i++) {
+    const o = ops[i];
+    if (o.type !== "ctx" && !firstChangeInserted) {
+      firstChangeInserted = true;
+      html += `<div class="diff-inline-bar" id="diff-first-hunk">
+        <span class="diff-inline-lbl">Proposed change on L${o.oldLn || o.newLn} (+${added} / -${removed})</span>
+        <button type="button" class="ide-btn accent" data-diff-act="save">&#10003; Allow &amp; Save</button>
+        <button type="button" class="ide-btn" data-diff-act="apply">Apply to Editor</button>
+        <button type="button" class="ide-btn danger" data-diff-act="decline">&#10005; Decline</button>
+      </div>`;
+    }
+    const ln = o.type === "del" ? o.oldLn : o.newLn;
+    const sign = o.type === "add" ? "+" : (o.type === "del" ? "-" : " ");
+    html += `<div class="diff-row ${o.type}"><span class="d-ln">${ln ?? ""}</span><span class="d-sign">${sign}</span><span class="d-txt">${highlightLine(o.line)}</span></div>`;
+  }
+
+  $("#ide-diff-body").innerHTML = html;
+  $("#ide-code-scroll").hidden = true;
+  $("#ide-diff-panel").hidden = false;
+
+  // Scroll directly to the first changed line in the file!
+  const firstHunk = $("#diff-first-hunk");
+  if (firstHunk) {
+    requestAnimationFrame(() => firstHunk.scrollIntoView({ block: "center", behavior: "smooth" }));
+  }
+}
+
+function closeDiffPanel() {
+  pendingDiff = null;
+  $("#ide-diff-panel").hidden = true;
+  $("#ide-diff-body").innerHTML = "";
+  $("#ide-code-scroll").hidden = false;
+}
+
+$("#ide-diff-discard").addEventListener("click", closeDiffPanel);
+
+$("#ide-diff-body").addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-diff-act]");
+  if (!btn) return;
+  const act = btn.dataset.diffAct;
+  if (act === "save") $("#ide-diff-apply-save").click();
+  else if (act === "apply") $("#ide-diff-apply").click();
+  else if (act === "decline") $("#ide-diff-discard").click();
+});
+
+$("#ide-diff-apply").addEventListener("click", () => {
+  if (!pendingDiff) return;
+  const key = draftKey(pendingDiff.repo, pendingDiff.path);
+  if (!aiOriginals.has(key)) {
+    aiOriginals.set(key, { content: pendingDiff.oldContent, wasSaved: false });
+  }
+  syncEditorBuffer(pendingDiff.newContent, true);
+  renderIdeTree();
+  closeDiffPanel();
+  syncIdeSelectionUI();
+  toast("Applied to editor — press Ctrl+S to save, or Revert to Original in AI Edit", 2800);
+});
+
+$("#ide-diff-apply-save").addEventListener("click", async () => {
+  if (!pendingDiff) return;
+  const key = draftKey(pendingDiff.repo, pendingDiff.path);
+  if (!aiOriginals.has(key)) {
+    aiOriginals.set(key, { content: pendingDiff.oldContent, wasSaved: true });
+  } else {
+    aiOriginals.get(key).wasSaved = true;
+  }
+  syncEditorBuffer(pendingDiff.newContent, true);
+  closeDiffPanel();
+  await saveIdeFile();
+  syncIdeSelectionUI();
+});
+
+$("#ide-ai-revert-btn").addEventListener("click", async () => {
+  if (!ideState.repo || !ideState.path) return;
+  const key = draftKey(ideState.repo, ideState.path);
+  const orig = aiOriginals.get(key);
+  if (!orig) return;
+  syncEditorBuffer(orig.content, true);
+  aiOriginals.delete(key);
+  if (orig.wasSaved) {
+    await saveIdeFile();
+    toast(`Reverted ${ideState.path} to original & saved`, 2400);
+  } else {
+    renderIdeTree();
+    toast(`Reverted ${ideState.path} to original`, 2200);
+  }
+  syncIdeSelectionUI();
+});
+
+async function previewChatCodeInIde(codeSnippet, msg) {
+  const repo = $("#repo").value;
+  if (!repo) return;
+  let targetPath = ideState.repo === repo && ideState.path ? ideState.path : "";
+  if (!targetPath && msg && Array.isArray(msg.citations) && msg.citations.length) {
+    targetPath = msg.citations[0].path;
+  }
+  if (!$("#app").classList.contains("ide-mode")) setUiMode("ide", Boolean(targetPath));
+  if (ideState.repo !== repo || !ideState.files.length) await loadIdeFiles(repo, !targetPath);
+  if (targetPath && ideState.path !== targetPath) {
+    await openIdeFile(targetPath);
+  }
+  if (!ideState.path) {
+    toast("Open or create a target file in the Explorer first, then click Use in IDE.");
+    return;
+  }
+  let candidateContent = codeSnippet;
+  if (ideState.selStart != null && ideState.selEnd != null) {
+    const lines = ideState.content.split("\n");
+    const merged = [...lines.slice(0, ideState.selStart - 1), ...codeSnippet.split("\n"), ...lines.slice(ideState.selEnd)];
+    candidateContent = merged.join("\n");
+  } else if (ideState.content.endsWith("\n") && !candidateContent.endsWith("\n")) {
+    candidateContent += "\n";
+  }
+  showDiffPreview(
+    repo,
+    ideState.path,
+    ideState.content,
+    candidateContent,
+    ideState.selStart != null
+      ? `Previewing replacement for **${ideState.path}** lines **L${ideState.selStart}-L${ideState.selEnd}**:`
+      : `Previewing code replacement for **${ideState.path}**:`
+  );
+}
 
 async function jumpToIdeFile(path, startLine = null, endLine = null) {
   if (!$("#app").classList.contains("ide-mode")) setUiMode("ide", true);
@@ -1154,6 +2112,26 @@ async function jumpToIdeFile(path, startLine = null, endLine = null) {
   if (ideState.repo !== repo || !ideState.files.length) await loadIdeFiles(repo, false);
   await openIdeFile(path, startLine, endLine);
 }
+
+/* Global IDE keyboard shortcuts: Ctrl+S (Save) and Ctrl+K (AI Edit Tool) */
+document.addEventListener("keydown", (e) => {
+  if (!$("#app").classList.contains("ide-mode")) return;
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && !e.shiftKey && e.key.toLowerCase() === "s") {
+    e.preventDefault();
+    if (ideState.path) saveIdeFile();
+  } else if (mod && !e.shiftKey && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    toggleAiEditBar(true);
+  }
+});
+
+window.addEventListener("beforeunload", (e) => {
+  if (isIdeDirty() || ideDrafts.size > 0) {
+    e.preventDefault();
+    e.returnValue = "";
+  }
+});
 
 (function initIdeResizer() {
   const handle = $("#ide-resizer");
@@ -1213,7 +2191,28 @@ async function jumpToIdeFile(path, startLine = null, endLine = null) {
   });
 })();
 
+/* ----------------------------------------------------- Dark / Light theme */
+const THEME_KEY = "xyrus.theme";
+const SUN_ICON = '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>';
+const MOON_ICON = '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
+
+function applyTheme(theme) {
+  const t = theme === "light" ? "light" : "dark";
+  document.documentElement.dataset.theme = t;
+  localStorage.setItem(THEME_KEY, t);
+  const btn = $("#theme-btn");
+  if (btn) {
+    btn.innerHTML = t === "light" ? MOON_ICON : SUN_ICON;
+    btn.title = t === "light" ? "Switch to Dark mode" : "Switch to Light mode";
+  }
+}
+
+$("#theme-btn").addEventListener("click", () => {
+  applyTheme(document.documentElement.dataset.theme === "light" ? "dark" : "light");
+});
+
 /* --------------------------------------------------------------- init */
+applyTheme(localStorage.getItem(THEME_KEY) || "dark");
 loadChats();
 chat.repo = localStorage.getItem(REPO_KEY) || "";
 renderAll();

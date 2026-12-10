@@ -30,9 +30,13 @@ SECONDARY_ROOTS = {
 }
 
 
+LOCKFILES = {"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock", "composer.lock", "cargo.lock"}
+
+
 def is_secondary_path(path: str) -> bool:
     top = path.split("/", 1)[0].lower() if "/" in path else ""
-    return top in SECONDARY_ROOTS
+    base = path.rsplit("/", 1)[-1].lower()
+    return top in SECONDARY_ROOTS or base in LOCKFILES
 
 
 @dataclass
@@ -89,6 +93,8 @@ def vector_ranking(idx: RepoIndex, query: str, allowed: np.ndarray, n: int, qv: 
 
 
 def bm25_ranking(idx: RepoIndex, query: str, allowed: np.ndarray, n: int) -> List[tuple]:
+    if not idx.bm25:
+        return []
     scores = idx.bm25.get_scores(code_tokenize(query))
     order = sorted(allowed.tolist(), key=lambda i: -scores[i])
     return [(i, float(scores[i])) for i in order[:n] if scores[i] > 0]

@@ -85,3 +85,80 @@ def test_build_repo_map_covers_every_file_and_symbols():
     assert "README.md" in xml and "requirements.txt" in xml and "core/service.py" in xml
     assert "Book" in xml and "Book.price" in xml and "imports: math" in xml
     assert [h.chunk.path for h in hits] == ["README.md", "requirements.txt", "core/service.py"]
+
+
+def test_refusal_and_ungrounded_answers_hide_sources():
+    from app.generate import is_refusal_answer, should_hide_sources
+    from app.retrieval import Hit
+
+    chunks = chunk_file("demo", "core/service.py", "def calc_fee(days):\n    return days * 2\n")
+    hits = [Hit(chunks[0], 0.9, 1)]
+
+    assert is_refusal_answer("I'm sorry, but I can't assist with that request.")
+    assert should_hide_sources("I'm sorry, but I can't assist with that request.", hits)
+    assert should_hide_sources("I cannot assist with that request.", hits)
+    assert should_hide_sources("The provided context does not contain information about leap years.", hits)
+
+    # Normal grounded answers MUST keep their sources
+    assert not should_hide_sources("Late fees are calculated as `days * 2` in `core/service.py` [1].", hits)
+    assert not should_hide_sources("In `core/service.py`, `calc_fee` multiplies days by 2.", hits)
+
+
+def test_query_router_handles_improve_code_and_better_scope():
+    from app.generate import route_query
+
+    assert route_query("suggest better code for loans.py", has_explicit_file=True) == "improve"
+    assert route_query("how can I improve this code?") == "improve"
+    assert route_query("refactor this function to handle errors") == "improve"
+    assert route_query("suggest better scope for my project") == "scope"
+    assert route_query("what new features can we add to this project?") == "scope"
+    assert route_query("can the design be updated more") == "scope"
+
+
+def test_parse_ai_edit_output_extracts_summary_and_clean_code():
+    from app.generate import _parse_ai_edit_output
+
+    raw = (
+        "SUMMARY:\n- Added zero-division guard\n- Added type hints\n\n"
+        "CODE:\n```python\n1| def divide(a: float, b: float) -> float:\n2|     return a / b if b else 0.0\n```"
+    )
+    summary, code = _parse_ai_edit_output(raw, "def divide(a, b):\n    return a / b")
+    assert "zero-division" in summary
+    assert "def divide(a: float, b: float) -> float:" in code
+    assert not code.startswith("1|")
+
+
+def test_incremental_index_upsert_and_remove(monkeypatch, tmp_path):
+    import numpy as np
+    import faiss
+    from app import index as index_mod
+    from app.ingest import IngestReport
+
+    monkeypatch.setattr(index_mod, "INDEX_DIR", tmp_path / "indexes")
+    monkeypatch.setattr(
+        index_mod,
+        "embed",
+        lambda texts: np.ones((len(texts), 8), dtype="float32") / np.sqrt(8.0),
+    )
+
+    c1 = chunk_file("demo", "a.py", "def alpha():\n    return 1\n")
+    c2 = chunk_file("demo", "b.py", "def beta():\n    return 2\n")
+    rep = IngestReport(repo="demo", source=str(tmp_path), files_indexed=2, chunks=len(c1) + len(c2))
+    idx = index_mod.RepoIndex.build(c1 + c2, rep)
+    assert idx.vectors.ntotal == len(idx.chunks)
+
+    # Edit a.py and create c.py incrementally
+    idx.upsert_file("a.py", "def alpha_v2():\n    return 10\n\ndef extra():\n    return 20\n")
+    assert any(c.symbol == "alpha_v2" for c in idx.chunks)
+    assert not any(c.symbol == "alpha" for c in idx.chunks)
+    assert idx.vectors.ntotal == len(idx.chunks)
+
+    idx.upsert_file("c.py", "def gamma():\n    return 3\n")
+    assert idx.report["files_indexed"] == 3
+    assert idx.vectors.ntotal == len(idx.chunks)
+
+    # Remove c.py incrementally
+    assert idx.remove_file("c.py") is True
+    assert idx.report["files_indexed"] == 2
+    assert not any(c.path == "c.py" for c in idx.chunks)
+    assert idx.vectors.ntotal == len(idx.chunks)
