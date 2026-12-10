@@ -28,8 +28,10 @@ const ICON = {
 let isSpeaking = false;
 function cleanForSpeech(md) {
   let s = String(md || "");
-  s = s.replace(/```[\s\S]*?```/g, " I have shown the code snippet on screen. ");
-  s = s.replace(/`([^`]+)`/g, "$1");
+  // Remove fenced code blocks completely so code is shown on screen but never read aloud
+  s = s.replace(/```[\s\S]*?```/g, " ");
+  // Turn inline code identifiers into natural spoken words (e.g. `checkout_book` -> checkout book)
+  s = s.replace(/`([^`]+)`/g, (_, inner) => (inner.length > 45 ? "" : inner.replace(/[_/\\]+/g, " ").replace(/[(){}[\];=<>]/g, "")));
   s = s.replace(/\[(\d+(?:\s*,\s*\d+)*)\]/g, "");
   s = s.replace(/https?:\/\/\S+/g, "");
   s = s.replace(/[*#_~>|]/g, " ");
@@ -645,6 +647,8 @@ function isStudioMultiFilePrompt(q) {
   return aiEditScope === "multi" || STUDIO_MULTI_FILE_RE.test(q || "");
 }
 
+const RUN_CODE_INTENT_RE = /^\s*(?:please\s+)?(?:can\s+you\s+|could\s+you\s+)?(?:run|execute|start|launch)\s+(?:this|the|my)?\s*(?:code|file|script|program|project|app|server|[A-Za-z0-9_./\\-]+\.(?:py|js|mjs|ts|ps1|sh))\b/i;
+
 async function send(q, opts = {}) {
   if (isChatStreaming(chat) || uploadBusy) return;
   const repo = $("#repo").value;
@@ -652,6 +656,36 @@ async function send(q, opts = {}) {
   stopSpeaking();
   showView("chat");
   const voiceMode = Boolean(opts.voiceMode);
+
+  // If user asks to run the code, trigger VS Code Terminal directly via postMessage!
+  if (RUN_CODE_INTENT_RE.test(q)) {
+    const fileMatch = q.match(/([A-Za-z0-9_./\\-]+\.(?:py|js|mjs|ts|ps1|sh))/i);
+    const targetFile = (fileMatch && fileMatch[1]) || (ideState.repo === repo && ideState.path) || "";
+    const inVsCode = window.parent && window.parent !== window;
+    ensureSaved(chat);
+    chat.repo = repo;
+    chat.messages.push({ role: "user", content: q });
+    if (chat.title === "New chat") chat.title = q.length > 46 ? q.slice(0, 46) + "…" : q;
+    if (inVsCode) {
+      window.parent.postMessage({ type: "xyrus-run-code", file: targetFile, repo }, "*");
+      chat.messages.push({
+        role: "assistant",
+        hideSources: true,
+        content: `▶ Running **${targetFile || repo}** in your **VS Code Terminal** (\`Xyrus Run\`).`,
+      });
+    } else {
+      chat.messages.push({
+        role: "assistant",
+        hideSources: true,
+        content: `Open **Xyrus inside VS Code** to run **${targetFile || repo}** directly in the VS Code Terminal.`,
+      });
+    }
+    saveChats();
+    renderThread();
+    renderSidebar();
+    scrollDown(false, true);
+    return;
+  }
 
   // In Studio mode, edit/improve requests apply directly as an inline diff on the actual code lines!
   if (!voiceMode && currentUiMode() === "ide" && isStudioInlineEditPrompt(q) && (isStudioMultiFilePrompt(q) || (ideState.repo === repo && ideState.path))) {
@@ -1253,9 +1287,57 @@ $("#import-form").addEventListener("submit", async (e) => {
   const micBtn = $("#mic-btn");
   const talkBtn = $("#talk-btn");
   if (!micBtn && !talkBtn) return;
-  let recorder = null, stream = null, chunks = [], sttBusy = false, activeMode = "mic";
+  let recorder = null, stream = null, chunks = [], sttBusy = false, activeMode = "mic", nativeRec = false;
 
   const stopTracks = () => { if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; } };
+  const isRecordingNow = () => nativeRec || Boolean(recorder && recorder.state === "recording");
+
+  async function stopNativeAndDeliver() {
+    nativeRec = false;
+    if (micBtn) micBtn.classList.remove("recording");
+    if (talkBtn) { talkBtn.classList.remove("listening"); $("#talk-lbl").textContent = "Thinking…"; }
+    sttBusy = true;
+    if (micBtn) micBtn.classList.add("busy");
+    if (talkBtn) talkBtn.classList.add("busy");
+    try {
+      const data = await api("/api/stt/record/stop", { method: "POST" });
+      const txt = (data.text || "").trim();
+      if (txt) {
+        if (activeMode === "talk") {
+          send(txt, { voiceMode: true });
+        } else {
+          const q = $("#question");
+          q.value = q.value ? q.value.trimEnd() + " " + txt : txt;
+          q.dispatchEvent(new Event("input"));
+          q.focus();
+        }
+      } else {
+        toast("No speech detected.");
+      }
+    } catch (err) {
+      toast("Voice failed: " + err.message);
+    } finally {
+      sttBusy = false;
+      if (micBtn) micBtn.classList.remove("busy");
+      if (talkBtn) {
+        talkBtn.classList.remove("busy");
+        if (!isSpeaking) $("#talk-lbl").textContent = "Talk";
+      }
+    }
+  }
+
+  async function startNative(mode) {
+    activeMode = mode;
+    await api("/api/stt/record/start", { method: "POST" });
+    nativeRec = true;
+    if (mode === "talk" && talkBtn) {
+      talkBtn.classList.add("listening");
+      $("#talk-lbl").textContent = "Listening…";
+    } else if (micBtn) {
+      micBtn.classList.add("recording");
+      micBtn.title = "Click to stop recording";
+    }
+  }
 
   async function toggleRecord(mode) {
     if (sttBusy) return;
@@ -1263,13 +1345,22 @@ $("#import-form").addEventListener("submit", async (e) => {
       stopSpeaking();
       return;
     }
+    if (nativeRec) {
+      await stopNativeAndDeliver();
+      return;
+    }
     if (recorder && recorder.state === "recording") {
       recorder.stop();
       return;
     }
     stopSpeaking();
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      toast("Microphone not supported in this browser.");
+    const inVsCode = window.parent && window.parent !== window;
+    if (inVsCode || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      try {
+        await startNative(mode);
+      } catch (err) {
+        toast("Microphone error: " + err.message);
+      }
       return;
     }
     activeMode = mode;
@@ -1332,7 +1423,12 @@ $("#import-form").addEventListener("submit", async (e) => {
       }
     } catch (err) {
       stopTracks();
-      toast("Microphone access denied: " + err.message);
+      // Fallback to native OS mic recording if browser blocked getUserMedia!
+      try {
+        await startNative(mode);
+      } catch (nativeErr) {
+        toast("Microphone access denied: " + nativeErr.message);
+      }
     }
   }
 
@@ -1359,8 +1455,8 @@ $("#import-form").addEventListener("submit", async (e) => {
       stopSpeaking();
       return;
     }
-    if (recorder && recorder.state === "recording" && activeMode === "talk") {
-      recorder.stop();
+    if (isRecordingNow() && activeMode === "talk") {
+      toggleRecord("talk");
       return;
     }
     clearTimeout(spaceHoldTimer);
@@ -1378,14 +1474,14 @@ $("#import-form").addEventListener("submit", async (e) => {
     if (spaceHoldTimer) {
       clearTimeout(spaceHoldTimer);
       spaceHoldTimer = null;
-      if (talkBtn && !isSpeaking && !sttBusy && !(recorder && recorder.state === "recording")) {
+      if (talkBtn && !isSpeaking && !sttBusy && !isRecordingNow()) {
         $("#talk-lbl").textContent = "Talk";
       }
     }
     if (spaceHoldStartedTalk) {
       spaceHoldStartedTalk = false;
-      if (recorder && recorder.state === "recording" && activeMode === "talk") {
-        recorder.stop();
+      if (isRecordingNow() && activeMode === "talk") {
+        toggleRecord("talk");
       }
     }
   }, true);
@@ -2187,6 +2283,19 @@ if ($("#ide-copy-file")) $("#ide-copy-file").addEventListener("click", async () 
   });
 })();
 
+if ($("#ide-run-btn")) {
+  $("#ide-run-btn").addEventListener("click", () => {
+    const file = ideState.path || "";
+    const repo = ideState.repo || $("#repo").value || "";
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({ type: "xyrus-run-code", file, repo }, "*");
+      toast(`▶ Running ${file || repo} in VS Code Terminal…`, 2200);
+    } else {
+      toast("Open Xyrus inside VS Code to run code in the VS Code Terminal.", 3000);
+    }
+  });
+}
+
 /* ===================================================== AI Source Code Editing Tool & Unified Diff */
 function toggleAiEditBar(forceOpen = null) {
   if (!ideState.path) {
@@ -2933,10 +3042,12 @@ $("#theme-btn").addEventListener("click", () => {
 
 /* --------------------------------------------------------------- init */
 applyTheme(localStorage.getItem(THEME_KEY) || "dark");
+const _urlRepo = new URLSearchParams(window.location.search).get("repo") || "";
+if (_urlRepo) localStorage.setItem(REPO_KEY, _urlRepo);
 loadChats();
-chat.repo = localStorage.getItem(REPO_KEY) || "";
+chat.repo = _urlRepo || localStorage.getItem(REPO_KEY) || "";
 renderAll();
 syncComposer();
 if (localStorage.getItem(UI_MODE_KEY) === "ide") setUiMode("ide");
-refreshAll().catch(() => toast("Could not reach the server."));
+refreshAll(_urlRepo || undefined).catch(() => toast("Could not reach the server."));
 setInterval(() => refreshStatus().catch(() => {}), 20000);

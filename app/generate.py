@@ -318,9 +318,10 @@ def _chat_stream(system: str, user: str, num_predict: int = -1, history: Optiona
 
 
 VOICE_STYLE_ADDON = (
-    "\n\nVOICE MODE: The user is listening to your answer spoken aloud to understand the codebase. "
-    "Explain clearly and conversationally in plain spoken English (3-6 concise sentences). "
-    "Avoid long code blocks, markdown tables, or reading raw symbols; mention key file and function names naturally."
+    "\n\nVOICE MODE: The user is listening to your answer spoken aloud to understand how the codebase works. "
+    "Explain the high-level process, workflow, and logic step by step in natural spoken English (3-6 clear sentences). "
+    "Focus on WHAT happens and WHY—do NOT read out exact code lines, syntax, brackets, or punctuation. "
+    "If helpful, you may place a short fenced code block at the very end for visual reference on screen (it will not be spoken)."
 )
 
 

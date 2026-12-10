@@ -56,7 +56,7 @@ from .index import RepoIndex, registry
 from .ingest import SKIP_DIRS, TEXT_EXTS_EXTRA, load_chunks, resolve_source
 from .retrieval import MODES, Filters, Hit, is_secondary_path, locate, search
 from .security import SENSITIVE_FILENAMES, is_inside, is_sensitive_file, redact_secrets, safe_repo_name
-from .stt import transcribe_bytes
+from .stt import start_native_recording, stop_native_recording, transcribe_bytes
 from .nlp import extract_entities
 from .sysmon import get_system_stats
 from .verify import run_repo_tests
@@ -996,6 +996,22 @@ async def stt(audio: UploadFile = File(...)):
         raise HTTPException(413, "Audio file too large")
     try:
         return transcribe_bytes(data, audio.filename or "audio.webm")
+    except Exception as e:
+        raise HTTPException(500, f"Transcription failed: {e}")
+
+
+@app.post("/api/stt/record/start")
+def stt_record_start():
+    try:
+        return start_native_recording()
+    except Exception as e:
+        raise HTTPException(500, f"Could not access system microphone: {e}")
+
+
+@app.post("/api/stt/record/stop")
+def stt_record_stop():
+    try:
+        return stop_native_recording()
     except Exception as e:
         raise HTTPException(500, f"Transcription failed: {e}")
 

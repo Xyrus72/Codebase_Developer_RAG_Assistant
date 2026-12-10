@@ -1,0 +1,92 @@
+{
+  "name": "xyrus-code-assistant",
+  "displayName": "Xyrus — Local Codebase RAG & Studio",
+  "description": "100% local, private AI codebase RAG assistant, editable Studio, inline single & multi-file diffs with auto syntax verification, Talk Mode, and live CPU/RAM/GPU telemetry powered by Ollama.",
+  "version": "1.0.5",
+  "publisher": "Xyrus72",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Xyrus72/Codebase_Developer_RAG_Assistant.git"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "AI",
+    "Programming Languages",
+    "Other"
+  ],
+  "keywords": [
+    "rag",
+    "ollama",
+    "local-ai",
+    "codebase",
+    "qwen",
+    "offline",
+    "ai-editor"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onView:xyrus.sidebar",
+    "onCommand:xyrus.open",
+    "onCommand:xyrus.setup"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "xyrus-container",
+          "title": "Xyrus AI",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "xyrus-container": [
+        {
+          "type": "webview",
+          "id": "xyrus.sidebar",
+          "name": "Xyrus Assistant"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "xyrus.open",
+        "title": "Xyrus: Open Full Studio & Assistant"
+      },
+      {
+        "command": "xyrus.setup",
+        "title": "Xyrus: Setup / Download Dependencies & Choose Model"
+      },
+      {
+        "command": "xyrus.runCode",
+        "title": "Xyrus: Run Code in Terminal"
+      },
+      {
+        "command": "xyrus.indexWorkspace",
+        "title": "Xyrus: Index Current VS Code Workspace"
+      },
+      {
+        "command": "xyrus.stop",
+        "title": "Xyrus: Stop Local Server"
+      }
+    ],
+    "configuration": {
+      "title": "Xyrus AI",
+      "properties": {
+        "xyrus.port": {
+          "type": "number",
+          "default": 8000,
+          "description": "Local port for the Xyrus FastAPI backend."
+        },
+        "xyrus.repoUrl": {
+          "type": "string",
+          "default": "https://github.com/Xyrus72/Codebase_Developer_RAG_Assistant.git",
+          "description": "Git repository URL used by the 1-click Setup Wizard."
+        }
+      }
+    }
+  }
+}
