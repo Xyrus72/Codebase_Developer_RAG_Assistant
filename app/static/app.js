@@ -1568,7 +1568,7 @@ function clearIdeEditor() {
   $("#ide-crumb").textContent = "Select a file from the explorer";
   $("#ide-actions").hidden = true;
   $("#ide-ai-bar").hidden = true;
-  $("#ide-ai-tool-btn").classList.remove("open");
+  if ($("#ide-ai-tool-btn")) $("#ide-ai-tool-btn").classList.remove("open");
   $("#ide-empty").hidden = false;
   $("#ide-editor-wrap").hidden = true;
   $("#ide-statusbar").hidden = true;
@@ -1697,10 +1697,12 @@ function updateIdeHeaderAndStatus() {
   $("#ide-crumb").innerHTML = `<span title="${esc(ideState.diskPath || ideState.path)}">${esc(ideState.path)}</span>${statePill}<span class="muted">${esc(ideState.lang)} &middot; ${lineCount} lines</span>`;
 
   const saveBtn = $("#ide-save-btn");
-  saveBtn.classList.toggle("accent", dirty);
-  saveBtn.textContent = ideState.saving ? "Saving…" : (dirty ? "Save *" : "Save");
-  saveBtn.disabled = ideState.saving;
-  $("#ide-revert-btn").hidden = !dirty || ideState.saving;
+  if (saveBtn) {
+    saveBtn.classList.toggle("accent", dirty);
+    saveBtn.textContent = ideState.saving ? "Saving…" : (dirty ? "Save *" : "Save");
+    saveBtn.disabled = ideState.saving;
+  }
+  if ($("#ide-revert-btn")) $("#ide-revert-btn").hidden = !dirty || ideState.saving;
 
   const saveStateEl = $("#ide-save-state");
   if (ideState.saving) {
@@ -1829,7 +1831,9 @@ function syncIdeSelectionUI() {
   const aiTarget = $("#ide-ai-target");
   if (!ideState.path) {
     pill.hidden = true;
-    askSel.hidden = expSel.hidden = clrSel.hidden = true;
+    if (askSel) askSel.hidden = true;
+    if (expSel) expSel.hidden = true;
+    if (clrSel) clrSel.hidden = true;
     return;
   }
   const hasSel = ideState.selStart != null && ideState.selEnd != null;
@@ -1837,11 +1841,9 @@ function syncIdeSelectionUI() {
   pill.hidden = false;
   pill.textContent = hasSel ? `${ideState.path}:${rangeTxt}` : ideState.path;
   pill.title = `Active context: ${pill.textContent}`;
-  askSel.hidden = expSel.hidden = clrSel.hidden = !hasSel;
-  if (hasSel) {
-    askSel.textContent = `Ask AI (${rangeTxt})`;
-    expSel.textContent = `Explain ${rangeTxt}`;
-  }
+  if (askSel) { askSel.hidden = !hasSel; if (hasSel) askSel.textContent = `Ask AI (${rangeTxt})`; }
+  if (expSel) { expSel.hidden = !hasSel; if (hasSel) expSel.textContent = `Explain ${rangeTxt}`; }
+  if (clrSel) clrSel.hidden = !hasSel;
   if (aiTarget) {
     if (aiEditScope === "multi") {
       aiTarget.textContent = `Target: Multi-File (${ideState.repo || "project"})`;
@@ -1978,7 +1980,7 @@ $("#ide-gutter").addEventListener("click", (e) => {
   syncIdeSelectionUI();
 });
 
-$("#ide-clear-sel").addEventListener("click", () => {
+if ($("#ide-clear-sel")) $("#ide-clear-sel").addEventListener("click", () => {
   ideState.selStart = ideState.selEnd = null;
   if (codeInput.selectionStart !== codeInput.selectionEnd) {
     codeInput.selectionEnd = codeInput.selectionStart;
@@ -2020,9 +2022,9 @@ async function saveIdeFile() {
   }
 }
 
-$("#ide-save-btn").addEventListener("click", saveIdeFile);
+if ($("#ide-save-btn")) $("#ide-save-btn").addEventListener("click", saveIdeFile);
 
-$("#ide-revert-btn").addEventListener("click", () => {
+if ($("#ide-revert-btn")) $("#ide-revert-btn").addEventListener("click", () => {
   if (!isIdeDirty()) return;
   if (!confirm(`Discard unsaved changes in ${ideState.path}?`)) return;
   ideDrafts.delete(draftKey(ideState.repo, ideState.path));
@@ -2069,7 +2071,7 @@ $("#ide-newfile-form").addEventListener("submit", async (e) => {
   }
 });
 
-$("#ide-delete-file").addEventListener("click", async () => {
+if ($("#ide-delete-file")) $("#ide-delete-file").addEventListener("click", async () => {
   if (!ideState.repo || !ideState.path) return;
   if (!confirm(`Delete "${ideState.path}" from disk and remove it from the index?`)) return;
   const victim = ideState.path;
@@ -2104,7 +2106,7 @@ $("#ide-export-btn").addEventListener("click", () => {
 });
 
 /* IDE Quick Chat Actions */
-$("#ide-ask-sel").addEventListener("click", () => {
+if ($("#ide-ask-sel")) $("#ide-ask-sel").addEventListener("click", () => {
   if (!ideState.path || ideState.selStart == null) return;
   const r = `L${ideState.selStart}-L${ideState.selEnd}`;
   qBox.value = `In ${ideState.path} ${r}: `;
@@ -2112,17 +2114,17 @@ $("#ide-ask-sel").addEventListener("click", () => {
   qBox.focus();
 });
 
-$("#ide-explain-sel").addEventListener("click", () => {
+if ($("#ide-explain-sel")) $("#ide-explain-sel").addEventListener("click", () => {
   if (!ideState.path || ideState.selStart == null) return;
   send(`Explain ${ideState.path} lines ${ideState.selStart}-${ideState.selEnd}`);
 });
 
-$("#ide-explain-file").addEventListener("click", () => {
+if ($("#ide-explain-file")) $("#ide-explain-file").addEventListener("click", () => {
   if (!ideState.path) return;
   send(`Explain how ${ideState.path} works and its main functions`);
 });
 
-$("#ide-better-scope-btn").addEventListener("click", () => {
+if ($("#ide-better-scope-btn")) $("#ide-better-scope-btn").addEventListener("click", () => {
   if ($("#app").classList.contains("ide-ai-hidden")) {
     $("#ide-ai-toggle").click();
   }
@@ -2133,13 +2135,35 @@ $("#ide-better-scope-btn").addEventListener("click", () => {
   }
 });
 
-$("#ide-copy-file").addEventListener("click", async () => {
+if ($("#ide-copy-file")) $("#ide-copy-file").addEventListener("click", async () => {
   const lines = ideState.content.split("\n");
   if (!lines.length) return;
   const slice = ideState.selStart != null ? lines.slice(ideState.selStart - 1, ideState.selEnd) : lines;
   await navigator.clipboard.writeText(slice.join("\n")).catch(() => {});
   toast(ideState.selStart != null ? `Copied lines ${ideState.selStart}-${ideState.selEnd}` : "Copied file to clipboard", 1500);
 });
+
+/* Word Wrap toggle (Alt+Z) */
+(function initWordWrap() {
+  const KEY = "xyrus.ide_wrap";
+  const btn = $("#ide-wrap-btn");
+  const wrapEl = $("#ide-editor-wrap");
+  if (!btn || !wrapEl) return;
+  const apply = (on) => {
+    wrapEl.classList.toggle("wrap-on", on);
+    codeInput.setAttribute("wrap", on ? "soft" : "off");
+    btn.classList.toggle("active", on);
+    localStorage.setItem(KEY, on ? "1" : "0");
+  };
+  apply(localStorage.getItem(KEY) === "1");
+  btn.addEventListener("click", () => apply(!wrapEl.classList.contains("wrap-on")));
+  document.addEventListener("keydown", (e) => {
+    if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "z" && $("#app").classList.contains("ide-mode")) {
+      e.preventDefault();
+      apply(!wrapEl.classList.contains("wrap-on"));
+    }
+  });
+})();
 
 /* ===================================================== AI Source Code Editing Tool & Unified Diff */
 function toggleAiEditBar(forceOpen = null) {
@@ -2150,7 +2174,7 @@ function toggleAiEditBar(forceOpen = null) {
   const bar = $("#ide-ai-bar");
   const open = forceOpen !== null ? forceOpen : bar.hidden;
   bar.hidden = !open;
-  $("#ide-ai-tool-btn").classList.toggle("open", open);
+  if ($("#ide-ai-tool-btn")) $("#ide-ai-tool-btn").classList.toggle("open", open);
   syncIdeSelectionUI();
   if (open) setTimeout(() => $("#ide-ai-input").focus(), 30);
 }
@@ -2191,10 +2215,10 @@ $("#ide-run-tests-btn").addEventListener("click", async () => {
   }
 });
 
-$("#ide-ai-tool-btn").addEventListener("click", () => toggleAiEditBar());
+if ($("#ide-ai-tool-btn")) $("#ide-ai-tool-btn").addEventListener("click", () => toggleAiEditBar());
 $("#ide-ai-close").addEventListener("click", () => toggleAiEditBar(false));
 
-$("#ide-better-code-btn").addEventListener("click", () => {
+if ($("#ide-better-code-btn")) $("#ide-better-code-btn").addEventListener("click", () => {
   toggleAiEditBar(true);
   runAiEdit("better_code", $("#ide-ai-input").value.trim());
 });
@@ -2714,6 +2738,153 @@ window.addEventListener("beforeunload", (e) => {
       e.preventDefault();
       if (e.shiftKey) applyAi(!$("#app").classList.contains("ide-ai-hidden"));
       else applyExp(!$("#app").classList.contains("ide-explorer-hidden"));
+    }
+  });
+})();
+
+/* ------------------------------------------- Studio Bottom System Monitor */
+(function initSysMonitor() {
+  const toggleBtn = $("#ide-sys-toggle");
+  const closeBtn = $("#ide-sys-close");
+  const pauseBtn = $("#sys-pause-btn");
+  const resetBtn = $("#sys-reset-btn");
+  const panel = $("#ide-syspanel");
+  if (!toggleBtn || !panel) return;
+  let timer = null;
+  let ecgRaf = 0;
+  let paused = false;
+  const CIRC = 113.1;
+  const hist = { cpu: [], ram: [], gpu: [] };
+  const liveVal = { cpu: 0, ram: 0, gpu: 0 };
+  const displayVal = { cpu: 0, ram: 0, gpu: 0 };
+  const phase = { cpu: 0, ram: 0.33, gpu: 0.66 };
+
+  // Classic P-Q-R-S-T ECG heartbeat wave scaled strictly by real-time load %
+  function ecgSample(t, pct) {
+    const p = Math.max(0, Math.min(1, pct / 100));
+    const amp = p < 0.03 ? 0.6 : (1.5 + Math.pow(p, 0.85) * 16.5);
+    const baseline = 21 - p * 4; // baseline rises slightly under heavy load
+    let y = 0;
+    if (t > 0.10 && t < 0.18) y = 0.18 * Math.sin(((t - 0.10) / 0.08) * Math.PI); // P wave
+    else if (t >= 0.22 && t < 0.25) y = -0.25 * ((t - 0.22) / 0.03); // Q dip
+    else if (t >= 0.25 && t < 0.29) y = -0.25 + 1.25 * ((t - 0.25) / 0.04); // R peak up
+    else if (t >= 0.29 && t < 0.33) y = 1.0 - 1.35 * ((t - 0.29) / 0.04); // S sharp down
+    else if (t >= 0.33 && t < 0.37) y = -0.35 + 0.35 * ((t - 0.33) / 0.04); // S return
+    else if (t >= 0.44 && t < 0.56) y = 0.26 * Math.sin(((t - 0.44) / 0.12) * Math.PI); // T wave
+    return Math.max(2, Math.min(25, baseline - y * amp));
+  }
+
+  let lastEcgTs = 0;
+  function tickEcg(ts) {
+    if (panel.hidden || !$("#app").classList.contains("ide-mode")) {
+      ecgRaf = 0;
+      return;
+    }
+    if (!paused && ts - lastEcgTs >= 30) {
+      const dt = Math.min(0.1, (ts - (lastEcgTs || ts)) / 1000);
+      lastEcgTs = ts;
+      for (const key of ["cpu", "ram", "gpu"]) {
+        // Smoothly interpolate toward live percentage so surges animate organically
+        displayVal[key] += (liveVal[key] - displayVal[key]) * 0.14;
+        const v = displayVal[key];
+        const p = v / 100;
+        const speed = 0.18 + Math.pow(p, 1.1) * 1.45; // 0% = very slow, 50% = steady, 100% = rapid!
+        const cycles = 1.0 + p * 1.4;                 // more beats visible across the card at high load
+        phase[key] = (phase[key] + dt * speed) % 1;
+        const spark = $(`#sys-${key}-spark`);
+        if (spark) {
+          const pts = [];
+          const N = 56;
+          for (let i = 0; i <= N; i++) {
+            const x = (i / N) * 120;
+            const u = ((i / N) * cycles - phase[key] + 8) % 1;
+            pts.push(`${x.toFixed(1)},${ecgSample(u, v).toFixed(1)}`);
+          }
+          spark.setAttribute("points", pts.join(" "));
+        }
+      }
+    }
+    ecgRaf = requestAnimationFrame(tickEcg);
+  }
+
+  function updateMetric(key, pct, subText) {
+    const val = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+    liveVal[key] = pct == null ? 0 : val;
+    const arr = hist[key];
+    arr.push(val);
+    if (arr.length > 28) arr.shift();
+    const peak = Math.max(...arr);
+    const avg = Math.round(arr.reduce((a, b) => a + b, 0) / arr.length);
+    const tier = val >= 85 ? " high" : val >= 65 ? " mid" : "";
+
+    $(`#sys-${key}-val`).textContent = pct == null ? "N/A" : `${val}%`;
+    const ring = $(`#sys-${key}-ring`);
+    if (ring) {
+      ring.setAttribute("stroke-dashoffset", String(CIRC * (1 - val / 100)));
+      ring.setAttribute("class", "ring-fg" + tier);
+    }
+    $(`#sys-${key}-sub`).textContent = subText;
+    $(`#sys-${key}-meta`).textContent = pct == null ? "—" : `Peak ${peak}% · Avg ${avg}%`;
+
+    const spark = $(`#sys-${key}-spark`);
+    if (spark) spark.setAttribute("class", "spark-line" + tier);
+  }
+
+  async function pollOnce() {
+    if (paused || panel.hidden || !$("#app").classList.contains("ide-mode")) return;
+    try {
+      const d = await api("/api/system");
+      const cpu = d.cpu || {}, ram = d.ram || {}, gpu = d.gpu || {};
+      updateMetric("cpu", cpu.percent, `${cpu.cores || 1} logical cores`);
+      updateMetric("ram", ram.percent, `${ram.used_gb ?? 0} / ${ram.total_gb ?? 0} GB`);
+      if (gpu.available) {
+        updateMetric("gpu", gpu.percent, `${gpu.name}${gpu.temp_c != null ? ` · ${gpu.temp_c}°C` : ""}`);
+      } else {
+        updateMetric("gpu", null, gpu.name || "No dedicated GPU");
+      }
+      const loaded = d.ollama_loaded || [];
+      $("#sys-ollama-pill").textContent = loaded.length ? `Loaded: ${loaded.join(", ")}` : "Ollama idle";
+    } catch (_) { /* ignore transient errors */ }
+  }
+
+  function setOpen(open) {
+    panel.hidden = !open;
+    toggleBtn.classList.toggle("active", open);
+    clearInterval(timer);
+    timer = null;
+    if (ecgRaf) { cancelAnimationFrame(ecgRaf); ecgRaf = 0; }
+    if (open) {
+      pollOnce();
+      timer = setInterval(pollOnce, 2000);
+      ecgRaf = requestAnimationFrame(tickEcg);
+    }
+  }
+
+  toggleBtn.addEventListener("click", () => setOpen(panel.hidden));
+  if (closeBtn) closeBtn.addEventListener("click", () => setOpen(false));
+  if (pauseBtn) {
+    pauseBtn.addEventListener("click", () => {
+      paused = !paused;
+      pauseBtn.textContent = paused ? "Resume" : "Pause";
+      $("#sys-live-dot").classList.toggle("paused", paused);
+      if (!paused) pollOnce();
+    });
+  }
+  if (resetBtn) {
+    resetBtn.addEventListener("click", () => {
+      hist.cpu = []; hist.ram = []; hist.gpu = [];
+      pollOnce();
+    });
+  }
+  panel.addEventListener("click", (e) => {
+    const card = e.target.closest(".sys-card.interactive");
+    if (!card) return;
+    card.classList.toggle("pinned");
+  });
+  document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "j" && $("#app").classList.contains("ide-mode")) {
+      e.preventDefault();
+      setOpen(panel.hidden);
     }
   });
 })();

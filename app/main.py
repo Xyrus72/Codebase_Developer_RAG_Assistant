@@ -56,6 +56,7 @@ from .retrieval import MODES, Filters, Hit, is_secondary_path, locate, search
 from .security import SENSITIVE_FILENAMES, is_inside, is_sensitive_file, redact_secrets, safe_repo_name
 from .stt import transcribe_bytes
 from .nlp import extract_entities
+from .sysmon import get_system_stats
 from .verify import run_repo_tests
 
 app = FastAPI(title="Xyrus")
@@ -982,6 +983,11 @@ async def stt(audio: UploadFile = File(...)):
         return transcribe_bytes(data, audio.filename or "audio.webm")
     except Exception as e:
         raise HTTPException(500, f"Transcription failed: {e}")
+
+
+@app.get("/api/system")
+def system_stats():
+    return get_system_stats()
 
 
 @app.get("/api/dashboard")

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Xyrus</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%2310a37f'/%3E%3Ctext x='16' y='22' font-size='19' font-family='Arial' font-weight='700' text-anchor='middle' fill='white'%3EX%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/static/style.css?v=27">
+  <link rel="stylesheet" href="/static/style.css?v=38">
 </head>
 <body>
 <div class="app" id="app">
@@ -50,6 +50,9 @@
       </button>
       <button class="icon-btn ide-only-btn" id="ide-ai-toggle" title="Toggle AI Assistant (Ctrl+Shift+B)" aria-label="Toggle AI Assistant">
         <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></svg>
+      </button>
+      <button class="icon-btn ide-only-btn" id="ide-sys-toggle" title="Toggle System Monitor Panel (Ctrl+J)" aria-label="Toggle System Monitor">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 15h18"/></svg>
       </button>
       <div class="brand">Xyrus</div>
       <div class="project-pick" title="Project the chat is about">
@@ -105,17 +108,7 @@
         <div class="ide-editor-head">
           <div class="ide-crumb" id="ide-crumb">Select a file from the explorer</div>
           <div class="ide-actions" id="ide-actions" hidden>
-            <button type="button" class="ide-btn" id="ide-save-btn" title="Save changes to disk &amp; update index (Ctrl+S)">Save</button>
-            <button type="button" class="ide-btn" id="ide-revert-btn" title="Discard unsaved changes" hidden>Revert</button>
-            <button type="button" class="ide-btn ai-tool" id="ide-ai-tool-btn" title="Open AI Source Code Editing Tool (Ctrl+K)">&#10024; AI Edit</button>
-            <button type="button" class="ide-btn" id="ide-better-code-btn" title="Suggest &amp; preview better code for selection or file">Better Code</button>
-            <button type="button" class="ide-btn" id="ide-better-scope-btn" title="Analyze &amp; suggest better scope and features">Better Scope</button>
-            <button type="button" class="ide-btn accent" id="ide-ask-sel" hidden>Ask AI</button>
-            <button type="button" class="ide-btn" id="ide-explain-sel" hidden>Explain lines</button>
-            <button type="button" class="ide-btn" id="ide-clear-sel" title="Clear line selection" hidden>&times;</button>
-            <button type="button" class="ide-btn" id="ide-explain-file">Explain</button>
-            <button type="button" class="ide-btn" id="ide-copy-file">Copy</button>
-            <button type="button" class="ide-btn danger" id="ide-delete-file" title="Delete this file">Delete</button>
+            <button type="button" class="ide-btn" id="ide-wrap-btn" title="Toggle Word Wrap (Alt+Z)">Wrap</button>
           </div>
         </div>
 
@@ -176,6 +169,83 @@
               <div class="ide-sel-layer" id="ide-sel-layer" aria-hidden="true"></div>
               <pre class="ide-hl-pre" id="ide-hl-pre" aria-hidden="true"><code id="ide-hl-code"></code></pre>
               <textarea class="ide-code-input" id="ide-code-input" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off" aria-label="Source code editor"></textarea>
+            </div>
+          </div>
+        </div>
+
+        <!-- Studio Bottom Panel: Interactive Live CPU / RAM / GPU Telemetry -->
+        <div class="ide-syspanel" id="ide-syspanel" hidden>
+          <div class="ide-sys-head">
+            <div class="ide-sys-title">
+              <span class="sys-live-dot" id="sys-live-dot"></span>
+              <span>TELEMETRY</span>
+              <span class="sys-model-pill" id="sys-ollama-pill">Ollama idle</span>
+            </div>
+            <div class="ide-sys-acts">
+              <button type="button" class="ide-mini-btn" id="sys-pause-btn" title="Pause / Resume live updates">Pause</button>
+              <button type="button" class="ide-mini-btn" id="sys-reset-btn" title="Clear sparkline history">Reset</button>
+              <button type="button" class="ide-ai-close" id="ide-sys-close" title="Close System Monitor (Ctrl+J)">&times;</button>
+            </div>
+          </div>
+          <div class="ide-sys-grid three">
+            <div class="sys-card interactive" data-metric="cpu">
+              <div class="sys-top">
+                <div class="sys-ring-wrap">
+                  <svg class="sys-ring" viewBox="0 0 44 44">
+                    <circle class="ring-bg" cx="22" cy="22" r="18"/>
+                    <circle class="ring-fg" id="sys-cpu-ring" cx="22" cy="22" r="18" stroke-dasharray="113.1" stroke-dashoffset="113.1"/>
+                  </svg>
+                  <span class="ring-txt" id="sys-cpu-val">0%</span>
+                </div>
+                <div class="sys-info">
+                  <div class="sys-lbl">CPU</div>
+                  <div class="sys-sub" id="sys-cpu-sub">—</div>
+                  <div class="sys-meta" id="sys-cpu-meta">Peak 0%</div>
+                </div>
+              </div>
+              <svg class="sys-spark" viewBox="0 0 120 26" preserveAspectRatio="none">
+                <polyline class="spark-line" id="sys-cpu-spark" points="0,26 120,26"/>
+              </svg>
+            </div>
+
+            <div class="sys-card interactive" data-metric="ram">
+              <div class="sys-top">
+                <div class="sys-ring-wrap">
+                  <svg class="sys-ring" viewBox="0 0 44 44">
+                    <circle class="ring-bg" cx="22" cy="22" r="18"/>
+                    <circle class="ring-fg" id="sys-ram-ring" cx="22" cy="22" r="18" stroke-dasharray="113.1" stroke-dashoffset="113.1"/>
+                  </svg>
+                  <span class="ring-txt" id="sys-ram-val">0%</span>
+                </div>
+                <div class="sys-info">
+                  <div class="sys-lbl">RAM</div>
+                  <div class="sys-sub" id="sys-ram-sub">—</div>
+                  <div class="sys-meta" id="sys-ram-meta">Peak 0%</div>
+                </div>
+              </div>
+              <svg class="sys-spark" viewBox="0 0 120 26" preserveAspectRatio="none">
+                <polyline class="spark-line" id="sys-ram-spark" points="0,26 120,26"/>
+              </svg>
+            </div>
+
+            <div class="sys-card interactive" data-metric="gpu">
+              <div class="sys-top">
+                <div class="sys-ring-wrap">
+                  <svg class="sys-ring" viewBox="0 0 44 44">
+                    <circle class="ring-bg" cx="22" cy="22" r="18"/>
+                    <circle class="ring-fg" id="sys-gpu-ring" cx="22" cy="22" r="18" stroke-dasharray="113.1" stroke-dashoffset="113.1"/>
+                  </svg>
+                  <span class="ring-txt" id="sys-gpu-val">0%</span>
+                </div>
+                <div class="sys-info">
+                  <div class="sys-lbl">GPU</div>
+                  <div class="sys-sub" id="sys-gpu-sub">—</div>
+                  <div class="sys-meta" id="sys-gpu-meta">Peak 0%</div>
+                </div>
+              </div>
+              <svg class="sys-spark" viewBox="0 0 120 26" preserveAspectRatio="none">
+                <polyline class="spark-line" id="sys-gpu-spark" points="0,26 120,26"/>
+              </svg>
             </div>
           </div>
         </div>
@@ -282,6 +352,6 @@
 </div>
 
 <div class="toast" id="toast" hidden></div>
-<script src="/static/app.js?v=30"></script>
+<script src="/static/app.js?v=38"></script>
 </body>
 </html>
