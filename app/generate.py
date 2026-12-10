@@ -26,6 +26,33 @@ from .retrieval import Hit, is_secondary_path
 from .verify import verify_syntax
 
 OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "qwen2.5-coder:3b")
+_EMBED_ONLY_RE = re.compile(r"(embed|bge-|e5-|minilm)", re.I)
+
+
+def get_active_model() -> str:
+    return OLLAMA_MODEL
+
+
+def set_active_model(model_name: str) -> str:
+    global OLLAMA_MODEL, _status_cache
+    cleaned = (model_name or "").strip()
+    if not cleaned:
+        raise ValueError("Model name cannot be empty")
+    OLLAMA_MODEL = cleaned
+    _status_cache = (0.0, {})
+    return OLLAMA_MODEL
+
+
+def list_ollama_models() -> List[str]:
+    """Return installed Ollama chat/code models (excluding embedding-only models)."""
+    try:
+        with urllib.request.urlopen(f"{OLLAMA_BASE_URL}/api/tags", timeout=1.5) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        names = [m.get("name", "") for m in data.get("models", []) if m.get("name")]
+        chat_models = [n for n in names if not _EMBED_ONLY_RE.search(n)]
+        return chat_models or names
+    except Exception:
+        return [OLLAMA_MODEL]
 OLLAMA_NUM_CTX = int(os.environ.get("OLLAMA_NUM_CTX", "8192"))
 OLLAMA_TIMEOUT = int(os.environ.get("OLLAMA_TIMEOUT", "900"))
 # Lines of code sent to the model per call in "explain every line" mode. Small local models
@@ -162,10 +189,11 @@ def ollama_status() -> dict:
     try:
         with urllib.request.urlopen(f"{OLLAMA_BASE_URL}/api/tags", timeout=1.5) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-        names = {m.get("name") for m in data.get("models", [])}
-        res = {"up": True, "model": OLLAMA_MODEL, "installed": OLLAMA_MODEL in names}
+        names = [m.get("name", "") for m in data.get("models", []) if m.get("name")]
+        chat_models = [n for n in names if not _EMBED_ONLY_RE.search(n)] or names
+        res = {"up": True, "model": OLLAMA_MODEL, "installed": OLLAMA_MODEL in set(names), "models": chat_models}
     except Exception:
-        res = {"up": False, "model": OLLAMA_MODEL, "installed": False}
+        res = {"up": False, "model": OLLAMA_MODEL, "installed": False, "models": [OLLAMA_MODEL]}
     _status_cache = (now, res)
     return res
 

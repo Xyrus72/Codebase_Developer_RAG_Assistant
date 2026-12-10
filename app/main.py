@@ -34,12 +34,14 @@ from .generate import (
     extractive_repo_overview,
     format_raw_lines,
     general_concept,
+    get_active_model,
     improve_code,
     line_range,
     llm_available,
     ollama_status,
     repo_overview,
     route_query,
+    set_active_model,
     should_hide_sources,
     stream_answer,
     stream_better_scope,
@@ -216,6 +218,19 @@ def home():
         STATIC / "index.html",
         headers={"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"},
     )
+
+
+class ModelIn(BaseModel):
+    model: str = Field(..., min_length=1, max_length=120)
+
+
+@app.post("/api/model")
+def switch_model(body: ModelIn):
+    try:
+        active = set_active_model(body.model)
+        return {"ok": True, "model": active, "ollama": ollama_status()}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 @app.get("/api/status")

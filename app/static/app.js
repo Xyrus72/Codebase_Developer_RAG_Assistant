@@ -1023,6 +1023,12 @@ async function refreshStatus(selected) {
   const o = status.ollama || {};
   $("#llm-dot").className = "dot " + (o.up && o.installed ? "on" : "off");
   $("#llm-label").textContent = !o.up ? "Ollama is not running" : !o.installed ? `Model ${o.model} not installed` : `${o.model} · ready`;
+  const msel = $("#model-select");
+  if (msel && Array.isArray(o.models) && o.models.length) {
+    const mHtml = o.models.map((m) => `<option value="${esc(m)}" ${m === o.model ? "selected" : ""}>${esc(m)}</option>`).join("");
+    if (msel.dataset.sig !== mHtml) { msel.innerHTML = mHtml; msel.dataset.sig = mHtml; }
+    msel.value = o.model;
+  }
 
   const sel = $("#repo");
   const current = selected || chat.repo || sel.value || localStorage.getItem(REPO_KEY) || "";
@@ -1060,6 +1066,22 @@ function switchChatForRepo(repo, mode = currentUiMode()) {
     chat.repo = repo;
   }
   activeChatByMode[mode] = chat;
+}
+
+const modelSel = $("#model-select");
+if (modelSel) {
+  modelSel.addEventListener("change", async () => {
+    const chosen = modelSel.value;
+    if (!chosen) return;
+    try {
+      await api("/api/model", { method: "POST", body: JSON.stringify({ model: chosen }) });
+      localStorage.setItem("xyrus.model", chosen);
+      await refreshStatus();
+      toast(`Switched model to ${chosen}`, 2000);
+    } catch (err) {
+      toast("Model switch failed: " + err.message, 3500);
+    }
+  });
 }
 
 $("#repo").addEventListener("change", () => {
