@@ -83,6 +83,28 @@ function getEnvStatus(port) {
   }));
 }
 
+function isBackendReady() {
+  const py = process.platform === "win32"
+    ? path.join(BACKEND_DIR, ".venv", "Scripts", "python.exe")
+    : path.join(BACKEND_DIR, ".venv", "bin", "python");
+  return fs.existsSync(path.join(BACKEND_DIR, "app", "main.py")) && fs.existsSync(py);
+}
+
+function startExistingServer() {
+  const { port } = getConfig();
+  if (!isBackendReady()) return false;
+  if (serverTerminal && serverTerminal.exitStatus === undefined) return true;
+  serverTerminal = vscode.window.createTerminal({ name: "Xyrus Server", hideFromUser: false });
+  if (process.platform === "win32") {
+    const dir = BACKEND_DIR.replace(/'/g, "''");
+    serverTerminal.sendText(`Set-Location '${dir}'; .\\.venv\\Scripts\\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port ${port}`);
+  } else {
+    const dir = BACKEND_DIR.replace(/"/g, '\\"');
+    serverTerminal.sendText(`cd "${dir}" && ./.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port ${port}`);
+  }
+  return true;
+}
+
 function runAutoSetup(chosenModel) {
   const { port, repoUrl } = getConfig();
   const model = (chosenModel || "qwen2.5-coder:3b").trim();
@@ -98,10 +120,10 @@ function runAutoSetup(chosenModel) {
       `$ErrorActionPreference = 'Stop'`,
       `if (-not (Test-Path '${dir}\\app\\main.py')) { git clone '${repoUrl}' '${dir}' }`,
       `Set-Location '${dir}'`,
-      `if (-not (Test-Path '.\\.venv\\Scripts\\python.exe')) { python -m venv .venv }`,
-      `.\\.venv\\Scripts\\python.exe -m pip install -q -r requirements.txt`,
-      `ollama pull bge-m3:latest`,
-      `ollama pull '${model}'`,
+      `if (-not (Test-Path '.\\.venv\\Scripts\\python.exe')) { python -m venv .venv; .\\.venv\\Scripts\\python.exe -m pip install -q -r requirements.txt }`,
+      `$ol = (ollama list 2>&1) -join "\`n"`,
+      `if ($ol -notmatch 'bge-m3') { ollama pull bge-m3:latest }`,
+      `if ($ol -notmatch [regex]::Escape('${model}')) { ollama pull '${model}' }`,
       `$env:OLLAMA_MODEL = '${model}'`,
       `.\\.venv\\Scripts\\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port ${port}`,
     ].join("; ");
@@ -111,16 +133,15 @@ function runAutoSetup(chosenModel) {
     const cmd = [
       `if [ ! -f "${dir}/app/main.py" ]; then git clone "${repoUrl}" "${dir}"; fi`,
       `cd "${dir}"`,
-      `if [ ! -f ".venv/bin/python" ]; then python3 -m venv .venv; fi`,
-      `./.venv/bin/python -m pip install -q -r requirements.txt`,
-      `ollama pull bge-m3:latest`,
-      `ollama pull "${model}"`,
+      `if [ ! -f ".venv/bin/python" ]; then python3 -m venv .venv && ./.venv/bin/python -m pip install -q -r requirements.txt; fi`,
+      `ollama list 2>&1 | grep -q "bge-m3" || ollama pull bge-m3:latest`,
+      `ollama list 2>&1 | grep -q "${model}" || ollama pull "${model}"`,
       `OLLAMA_MODEL="${model}" ./.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port ${port}`,
     ].join(" && ");
     serverTerminal.sendText(cmd);
   }
 
-  vscode.window.showInformationMessage(`Xyrus is installing dependencies & pulling ${model}… It will open automatically once ready.`);
+  vscode.window.showInformationMessage(`Starting Xyrus with ${model}… (already-installed models & packages are skipped automatically).`);
 
   // Poll until server is ready, then refresh views automatically
   let tries = 0;
@@ -358,6 +379,34 @@ function wireWebviewMessages(webview) {
   });
 }
 
+function getSidebarLauncherHtml(env) {
+  return `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <style>
+    body { margin: 0; padding: 16px 14px; background: #0f1219; color: #e5e7eb; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-size: 13px; }
+    .logo { display: flex; align-items: center; gap: 9px; margin-bottom: 12px; }
+    .mark { width: 28px; height: 28px; border-radius: 8px; background: #10a37f; color: #fff; display: grid; place-items: center; font-weight: 800; font-size: 16px; }
+    h3 { margin: 0; font-size: 14.5px; }
+    p { color: #9ca3af; font-size: 12px; margin: 0 0 14px; line-height: 1.45; }
+    .btn { width: 100%; border: 0; border-radius: 8px; padding: 9px 12px; font-size: 12.5px; font-weight: 600; cursor: pointer; margin-bottom: 8px; }
+    .btn.primary { background: linear-gradient(180deg, #12b88f, #0d9472); color: #fff; }
+    .btn.ghost { background: #1c222e; border: 1px solid #334155; color: #e2e8f0; }
+    .btn.ghost:hover { background: #262f40; }
+  </style>
+</head>
+<body>
+  <div class="logo"><div class="mark">X</div><h3>Xyrus AI Studio</h3></div>
+  <p>Xyrus opens in the main center editor area so you have full space for your code and AI assistant.</p>
+  <button class="btn primary" onclick="vscode.postMessage({type:'openFull'})">Open Xyrus in Main Editor</button>
+  <button class="btn ghost" onclick="vscode.postMessage({type:'index'})">Index Current Workspace</button>
+  <button class="btn ghost" onclick="vscode.postMessage({type:'setup'})">Setup / Choose Model</button>
+  <script>const vscode = acquireVsCodeApi();</script>
+</body>
+</html>`;
+}
+
 class XyrusSidebarProvider {
   constructor() { this._view = null; }
   resolveWebviewView(webviewView) {
@@ -365,17 +414,22 @@ class XyrusSidebarProvider {
     webviewView.webview.options = { enableScripts: true };
     wireWebviewMessages(webviewView.webview);
     this.refresh();
+    // Automatically open Xyrus in the main center editor area when clicking the X icon!
+    vscode.commands.executeCommand("xyrus.open");
+    webviewView.onDidChangeVisibility(() => {
+      if (webviewView.visible) vscode.commands.executeCommand("xyrus.open");
+    });
   }
   showLive(repoName = "") {
-    if (!this._view) return;
     const { port } = getConfig();
-    this._view.webview.html = getLiveAppHtml(port, repoName);
+    if (fullPanel) fullPanel.webview.html = getLiveAppHtml(port, repoName);
+    this.refresh();
   }
   async refresh(forceSetup = false) {
     if (!this._view) return;
     const { port } = getConfig();
     const env = await getEnvStatus(port);
-    this._view.webview.html = (!forceSetup && env.serverUp) ? getLiveAppHtml(port) : getSetupHtml(env);
+    this._view.webview.html = forceSetup ? getSetupHtml(env) : getSidebarLauncherHtml(env);
   }
 }
 
@@ -390,7 +444,15 @@ function activate(context) {
   context.subscriptions.push(
     vscode.commands.registerCommand("xyrus.open", async () => {
       const { port } = getConfig();
-      const env = await getEnvStatus(port);
+      let env = await getEnvStatus(port);
+      // If already installed on this PC but server isn't running yet, auto-start it without re-installing!
+      if (!env.serverUp && isBackendReady()) {
+        startExistingServer();
+        for (let i = 0; i < 12; i++) {
+          await new Promise((r) => setTimeout(r, 750));
+          if (await checkServerUp(port)) { env.serverUp = true; break; }
+        }
+      }
       if (fullPanel) {
         fullPanel.reveal(vscode.ViewColumn.One);
       } else {

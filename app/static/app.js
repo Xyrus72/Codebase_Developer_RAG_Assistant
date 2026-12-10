@@ -2152,6 +2152,10 @@ if ($("#ide-revert-btn")) $("#ide-revert-btn").addEventListener("click", () => {
   toast("Reverted to saved file", 1800);
 });
 
+if ($("#ide-open-folder-btn")) {
+  $("#ide-open-folder-btn").addEventListener("click", () => openGitModal());
+}
+
 $("#ide-new-file-btn").addEventListener("click", () => {
   const form = $("#ide-newfile-form");
   form.hidden = !form.hidden;

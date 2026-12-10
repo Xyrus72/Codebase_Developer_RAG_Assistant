@@ -1,9 +1,10 @@
 {
-  "name": "xyrus-code-assistant",
-  "displayName": "Xyrus — Local Codebase RAG & Studio",
+  "name": "xyrus-ai-studio",
+  "displayName": "Xyrus AI Studio",
   "description": "100% local, private AI codebase RAG assistant, editable Studio, inline single & multi-file diffs with auto syntax verification, Talk Mode, and live CPU/RAM/GPU telemetry powered by Ollama.",
-  "version": "1.0.5",
-  "publisher": "Xyrus72",
+  "version": "1.0.3",
+  "publisher": "REFATHHOSSAIN",
+  "icon": "media/icon.png",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -28,6 +29,7 @@
   ],
   "main": "./extension.js",
   "activationEvents": [
+    "onStartupFinished",
     "onView:xyrus.sidebar",
     "onCommand:xyrus.open",
     "onCommand:xyrus.setup"

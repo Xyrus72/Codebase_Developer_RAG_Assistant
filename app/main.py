@@ -200,11 +200,9 @@ def _clean_rel(raw: str) -> str:
 
 
 @app.on_event("startup")
-def _ensure_sample() -> None:
+def _warmup_models() -> None:
     def work():
-        if "sample_repo" not in registry.names():
-            index_source(str(SAMPLE_REPO), "sample_repo")
-        # Load both models now so the first question is not slow.
+        # Load models now so the first question is not slow.
         from .index import get_embedder, get_reranker
         get_embedder()
         get_reranker()
