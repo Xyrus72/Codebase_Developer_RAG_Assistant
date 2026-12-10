@@ -126,6 +126,23 @@ def is_code_edit_query(question: str, files: List[str], symbols: List[str]) -> b
     return False
 
 
+_MULTI_FILE_EDIT_RE = re.compile(
+    r"\b(?:across\s+(?:all|the|multiple|every)\s+(?:files?|routes?|endpoints?|modules?|components?|codebase|project|repo|api)|"
+    r"in\s+all\s+(?:files?|routes?|endpoints?|modules?|components?)|"
+    r"every\s+(?:file|route|endpoint|module|component)|"
+    r"multiple\s+files?|all\s+files|whole\s+(?:codebase|project|repo)|"
+    r"both\s+(?:frontend|backend|client|server)\s+and\s+(?:frontend|backend|client|server))\b",
+    re.I,
+)
+
+
+def is_multi_file_edit_query(question: str, files: List[str] = ()) -> bool:
+    """Return True when the user's edit request targets multiple files."""
+    if len(files) >= 2:
+        return True
+    return bool(_MULTI_FILE_EDIT_RE.search(question or ""))
+
+
 def is_general_concept_query(
     question: str,
     files: List[str],

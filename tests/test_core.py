@@ -162,3 +162,25 @@ def test_incremental_index_upsert_and_remove(monkeypatch, tmp_path):
     assert idx.report["files_indexed"] == 2
     assert not any(c.path == "c.py" for c in idx.chunks)
     assert idx.vectors.ntotal == len(idx.chunks)
+
+
+def test_syntax_verifier_catches_errors_and_passes_valid_code():
+    from app.verify import verify_syntax
+
+    ok, _ = verify_syntax("a.py", "def f(x):\n    return x + 1\n")
+    assert ok is True
+    ok, msg = verify_syntax("a.py", "def f(x)\n    return x + 1\n")
+    assert ok is False and "SyntaxError" in msg
+
+    ok, _ = verify_syntax("cfg.json", '{"a": 1}')
+    assert ok is True
+    ok, _ = verify_syntax("cfg.json", '{"a": }')
+    assert ok is False
+
+
+def test_multi_file_edit_intent_detection():
+    from app.nlp import is_multi_file_edit_query
+
+    assert is_multi_file_edit_query("Add rate limiting across all routes")
+    assert is_multi_file_edit_query("Update auth.py and server.py", files=["auth.py", "server.py"])
+    assert not is_multi_file_edit_query("Fix error handling in loans.py", files=["loans.py"])

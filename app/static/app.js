@@ -21,7 +21,58 @@ const ICON = {
   copy: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>',
   up: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10v11H3V10z"/><path d="M7 10l4-8a3 3 0 0 1 3 3v4h6a2 2 0 0 1 2 2.3l-1.4 8A2 2 0 0 1 18.6 21H7"/></svg>',
   down: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 14V3h4v11z"/><path d="M17 14l-4 8a3 3 0 0 1-3-3v-4H4a2 2 0 0 1-2-2.3l1.4-8A2 2 0 0 1 5.4 3H17"/></svg>',
+  speak: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>',
 };
+
+/* --------------------------------------------------- Talk Mode (TTS + Voice) */
+let isSpeaking = false;
+function cleanForSpeech(md) {
+  let s = String(md || "");
+  s = s.replace(/```[\s\S]*?```/g, " I have shown the code snippet on screen. ");
+  s = s.replace(/`([^`]+)`/g, "$1");
+  s = s.replace(/\[(\d+(?:\s*,\s*\d+)*)\]/g, "");
+  s = s.replace(/https?:\/\/\S+/g, "");
+  s = s.replace(/[*#_~>|]/g, " ");
+  s = s.replace(/\s+/g, " ").trim();
+  return s.slice(0, 2200);
+}
+
+function stopSpeaking() {
+  if ("speechSynthesis" in window) {
+    try { window.speechSynthesis.cancel(); } catch (_) {}
+  }
+  isSpeaking = false;
+  const tb = $("#talk-btn");
+  if (tb) {
+    tb.classList.remove("speaking");
+    if (!tb.classList.contains("listening") && !tb.classList.contains("busy")) {
+      $("#talk-lbl").textContent = "Talk";
+    }
+  }
+}
+
+function speakText(md) {
+  if (!("speechSynthesis" in window)) {
+    toast("Voice playback is not supported in this browser.");
+    return;
+  }
+  stopSpeaking();
+  const text = cleanForSpeech(md);
+  if (!text) return;
+  const u = new SpeechSynthesisUtterance(text);
+  const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+  const best = voices.find((v) => /en/i.test(v.lang) && /natural|google|aria|guy|zira/i.test(v.name))
+    || voices.find((v) => /en/i.test(v.lang));
+  if (best) u.voice = best;
+  u.rate = 1.03;
+  u.onstart = () => {
+    isSpeaking = true;
+    const tb = $("#talk-btn");
+    if (tb) { tb.classList.add("speaking"); $("#talk-lbl").textContent = "Stop"; }
+  };
+  u.onend = u.onerror = () => stopSpeaking();
+  window.speechSynthesis.speak(u);
+}
 
 /* ----------------------------------------------------- refusal & source check */
 const REFUSAL_RE = /(?:^\s*|\b)(?:i['’]?m\s+sorry|i\s+am\s+sorry|sorry|apologies)\b[^.!?\n]{0,90}\b(?:can['’]?t|cannot|unable\s+to|won['’]?t|not\s+able\s+to)\s+(?:assist|help|fulfill|comply|provide|answer|complete|support|generate)\b|^\s*i\s+(?:can['’]?t|cannot|am\s+unable\s+to|won['’]?t)\s+(?:assist|help|fulfill|comply|provide|support|answer)\b|^\s*as\s+an\s+ai(?:\s+language\s+model|\s+assistant)?,?\s+i\s+(?:can['’]?t|cannot|am\s+unable)\b/i;
@@ -410,7 +461,7 @@ function messageHtml(m, idx) {
     ? `<button class="act ai-edit-jump" data-act="ai-edit" title="Open ${esc(m.targetFile)} in Studio AI Edit Tool">&#10024; Edit ${esc(m.targetFile)} in Studio</button>` : "";
   return `<div class="msg assistant" data-idx="${idx}"${uidAttr}><div class="avatar">X</div><div class="body">
     ${warn}<div class="answer">${renderMarkdown(m.content)}</div>
-    <div class="actions"><button class="act" data-act="copy" title="Copy">${ICON.copy}</button>${feedbackBtns}${editBtn}${meta}</div>
+    <div class="actions"><button class="act" data-act="copy" title="Copy">${ICON.copy}</button><button class="act" data-act="speak" title="Listen to answer">${ICON.speak}</button>${feedbackBtns}${editBtn}${meta}</div>
     ${sources}</div></div>`;
 }
 
@@ -483,10 +534,12 @@ $("#thread").addEventListener("click", async (e) => {
   }
   const applyIde = e.target.closest(".apply-ide");
   if (applyIde) {
-    const code = applyIde.closest(".codeblock").querySelector("pre code").textContent;
+    const blockEl = applyIde.closest(".codeblock");
+    const code = blockEl.querySelector("pre code").textContent;
+    const prevTxt = blockEl.previousElementSibling ? blockEl.previousElementSibling.textContent : "";
     const msgEl = applyIde.closest(".msg");
     const m = msgEl ? chat.messages[+msgEl.dataset.idx] : null;
-    await previewChatCodeInIde(code, m);
+    await previewChatCodeInIde(code, m, prevTxt);
     return;
   }
   const cp = e.target.closest(".copy");
@@ -505,6 +558,9 @@ $("#thread").addEventListener("click", async (e) => {
   if (act.dataset.act === "copy") {
     await navigator.clipboard.writeText(m.content).catch(() => {});
     toast("Copied to clipboard", 1500);
+  } else if (act.dataset.act === "speak") {
+    if (isSpeaking) stopSpeaking();
+    else speakText(m.content);
   } else if (act.dataset.act === "ai-edit" && m.targetFile) {
     await jumpToIdeFile(m.targetFile);
     toggleAiEditBar(true);
@@ -575,22 +631,30 @@ function filters() {
   return { language: null, symbol_type: null, path_glob: null };
 }
 
-const STUDIO_EDIT_INTENT_RE = /\b(?:improve|better\s+code|refactor|optimize|optimise|fix|edit|modify|update|change|rewrite|clean\s+up|harden|add\s+(?:error\s+handling|validation|types|comments|docstrings|logging|tests|security)|remove|replace)\b/i;
+const STUDIO_EDIT_INTENT_RE = /\b(?:improve|better\s+code|refactor|optimize|optimise|fix|edit|modify|update|change|rewrite|clean\s+up|harden|implement|insert|remove|replace|add)\b/i;
+const STUDIO_READONLY_Q_RE = /^\s*(?:what\s+(?:is|are|does|do)|how\s+(?:does|do|is|are)|why\s+(?:does|do|is|are)|where\s+(?:is|are)|explain|describe|summarize|summarise|tell\s+me|show\s+me|list|find)\b/i;
 const STUDIO_SCOPE_ONLY_RE = /\b(?:better|future|bigger|expanded)\s+scope\b|\bproject\s+roadmap\b|\bwhat\s+(?:new\s+)?features?\b/i;
+const STUDIO_MULTI_FILE_RE = /\b(?:across\s+(?:all|the|multiple|every)\s+(?:files?|routes?|endpoints?|modules?|components?|codebase|project|repo|api)|in\s+all\s+(?:files?|routes?|endpoints?|modules?|components?)|every\s+(?:file|route|endpoint|module|component)|multiple\s+files?|all\s+files|whole\s+(?:codebase|project|repo)|both\s+(?:frontend|backend|client|server)\s+and\s+(?:frontend|backend|client|server))\b/i;
 
 function isStudioInlineEditPrompt(q) {
-  if (!q || STUDIO_SCOPE_ONLY_RE.test(q)) return false;
+  if (!q || STUDIO_SCOPE_ONLY_RE.test(q) || STUDIO_READONLY_Q_RE.test(q)) return false;
   return STUDIO_EDIT_INTENT_RE.test(q);
 }
 
-async function send(q) {
+function isStudioMultiFilePrompt(q) {
+  return aiEditScope === "multi" || STUDIO_MULTI_FILE_RE.test(q || "");
+}
+
+async function send(q, opts = {}) {
   if (isChatStreaming(chat) || uploadBusy) return;
   const repo = $("#repo").value;
   if (!repo) { toast("No project is ready yet. Add one with the + button."); return; }
+  stopSpeaking();
   showView("chat");
+  const voiceMode = Boolean(opts.voiceMode);
 
-  // In Studio mode with a file open, edit/improve requests apply directly as an inline diff on the actual code lines!
-  if (currentUiMode() === "ide" && ideState.repo === repo && ideState.path && isStudioInlineEditPrompt(q)) {
+  // In Studio mode, edit/improve requests apply directly as an inline diff on the actual code lines!
+  if (!voiceMode && currentUiMode() === "ide" && isStudioInlineEditPrompt(q) && (isStudioMultiFilePrompt(q) || (ideState.repo === repo && ideState.path))) {
     await sendStudioInlineEdit(q, repo);
     return;
   }
@@ -598,6 +662,11 @@ async function send(q) {
   const target = chat;
   target.repo = repo;
   ensureSaved(target);
+  // Collect the last 4 turns (8 messages) for bounded conversation memory (zero extra VRAM)
+  const history = target.messages
+    .filter((m) => (m.role === "user" || m.role === "assistant") && !m.error && !m.attachment && m.content)
+    .slice(-8)
+    .map((m) => ({ role: m.role, content: String(m.content).slice(0, 600) }));
   target.messages.push({ role: "user", content: q });
   if (target.title === "New chat") target.title = q.length > 46 ? q.slice(0, 46) + "…" : q;
 
@@ -698,6 +767,8 @@ async function send(q) {
         active_file: hasActiveIdeFile ? ideState.path : null,
         sel_start: hasActiveIdeFile ? ideState.selStart : null,
         sel_end: hasActiveIdeFile ? ideState.selEnd : null,
+        history,
+        voice_mode: voiceMode,
       }),
     });
     if (!res.ok) {
@@ -763,6 +834,9 @@ async function send(q) {
       retrieval_ms: retrievalMs,
       latency_ms: finalLatencyMs || Math.round(performance.now() - tStart),
     };
+    if (voiceMode && assistantMsg.content && !assistantMsg.error) {
+      speakText(assistantMsg.content);
+    }
   } catch (err) {
     assistantMsg.streaming = false;
     delete assistantMsg.stage;
@@ -797,8 +871,9 @@ async function sendStudioInlineEdit(q, repo) {
   target.messages.push({ role: "user", content: q });
   if (target.title === "New chat") target.title = q.length > 46 ? q.slice(0, 46) + "…" : q;
 
-  const hasSel = ideState.selStart != null && ideState.selEnd != null;
-  const scopeTxt = hasSel ? `${ideState.path} (L${ideState.selStart}-L${ideState.selEnd})` : ideState.path;
+  const isMulti = isStudioMultiFilePrompt(q) && !(ideState.selStart != null && ideState.selEnd != null);
+  const hasSel = !isMulti && ideState.selStart != null && ideState.selEnd != null;
+  const scopeTxt = isMulti ? `multiple files in ${repo}` : (hasSel ? `${ideState.path} (L${ideState.selStart}-L${ideState.selEnd})` : ideState.path);
   const uid = "m_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const assistantMsg = {
     _uid: uid,
@@ -808,10 +883,10 @@ async function sendStudioInlineEdit(q, repo) {
     warnings: [],
     hideSources: true,
     streaming: true,
-    stage: `Preparing inline code diff for ${scopeTxt}…`,
+    stage: isMulti ? `Analyzing & verifying multi-file edits…` : `Preparing syntax-verified diff for ${scopeTxt}…`,
     question: q,
     repo,
-    mode: "ide_edit",
+    mode: isMulti ? "ide_multi_edit" : "ide_edit",
     meta: null,
   };
   target.messages.push(assistantMsg);
@@ -830,42 +905,73 @@ async function sendStudioInlineEdit(q, repo) {
   const tStart = performance.now();
 
   try {
-    const res = await fetch(`/api/repos/${encodeURIComponent(repo)}/edit-ai`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal: ctrl.signal,
-      body: JSON.stringify({
-        path: snapshotPath,
-        content: snapshotContent,
-        instruction: q,
-        action: "custom",
-        start_line: hasSel ? ideState.selStart : null,
-        end_line: hasSel ? ideState.selEnd : null,
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.detail || res.statusText);
-
-    assistantMsg.streaming = false;
-    delete assistantMsg.stage;
-    const ops = computeLineDiff(snapshotContent.replace(/\r\n/g, "\n"), data.new_content.replace(/\r\n/g, "\n"));
-    const added = ops.filter((o) => o.type === "add").length;
-    const removed = ops.filter((o) => o.type === "del").length;
-
-    if (added === 0 && removed === 0) {
-      assistantMsg.content = `No code changes were needed for \`${snapshotPath}\`.`;
-    } else {
-      assistantMsg.content = `Proposed inline update for \`${snapshotPath}\` (**+${added} / -${removed}** lines):\n\n${data.summary || "- Improved code quality."}\n\nReview the highlighted lines in the editor and click **Allow & Save**, **Apply to Editor**, or **Decline**.`;
-      if (ideState.repo !== repo || ideState.path !== snapshotPath) {
-        await openIdeFile(snapshotPath);
+    if (isMulti) {
+      const res = await fetch(`/api/repos/${encodeURIComponent(repo)}/edit-multi`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: ctrl.signal,
+        body: JSON.stringify({ instruction: q, action: "custom", active_file: snapshotPath || null, max_files: 3 }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || res.statusText);
+      assistantMsg.streaming = false;
+      delete assistantMsg.stage;
+      const edits = data.edits || [];
+      if (!edits.length) {
+        assistantMsg.content = `No code changes were needed across the matched files (${(data.considered_files || []).map((p) => `\`${p}\``).join(", ")}).`;
+      } else {
+        const listMd = edits.map((ed) => `- \`${ed.path}\` (${ed.verified ? "✓ syntax verified" : "⚠ check syntax"})`).join("\n");
+        assistantMsg.content = `Prepared **multi-file inline edits** across **${edits.length} file${edits.length === 1 ? "" : "s"}**:\n\n${listMd}\n\nReview each file tab in the editor and click **Allow & Save Selected** or **Decline**.`;
+        showMultiDiffPreview(repo, edits);
       }
-      showDiffPreview(repo, snapshotPath, snapshotContent, data.new_content, data.summary || "");
+      assistantMsg.meta = {
+        generator: `${data.generator || "ollama"} (multi-file edit)`,
+        retrieval_ms: 0,
+        latency_ms: data.latency_ms || Math.round(performance.now() - tStart),
+      };
+    } else {
+      const res = await fetch(`/api/repos/${encodeURIComponent(repo)}/edit-ai`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: ctrl.signal,
+        body: JSON.stringify({
+          path: snapshotPath,
+          content: snapshotContent,
+          instruction: q,
+          action: "custom",
+          start_line: hasSel ? ideState.selStart : null,
+          end_line: hasSel ? ideState.selEnd : null,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || res.statusText);
+
+      assistantMsg.streaming = false;
+      delete assistantMsg.stage;
+      const ops = computeLineDiff(snapshotContent.replace(/\r\n/g, "\n"), data.new_content.replace(/\r\n/g, "\n"));
+      const added = ops.filter((o) => o.type === "add").length;
+      const removed = ops.filter((o) => o.type === "del").length;
+
+      if (added === 0 && removed === 0) {
+        assistantMsg.content = `No code changes were needed for \`${snapshotPath}\`.`;
+      } else {
+        const verTag = data.verified ? `✓ ${data.verify_msg || "Syntax verified"}` : `⚠ ${data.verify_msg || "Check syntax"}`;
+        assistantMsg.content = `Proposed inline update for \`${snapshotPath}\` (**+${added} / -${removed}** lines · ${verTag}):\n\n${data.summary || "- Improved code quality."}\n\nReview the highlighted lines in the editor and click **Allow & Save**, **Apply to Editor**, or **Decline**.`;
+        if (ideState.repo !== repo || ideState.path !== snapshotPath) {
+          await openIdeFile(snapshotPath);
+        }
+        showDiffPreview(repo, snapshotPath, snapshotContent, data.new_content, data.summary || "", {
+          verified: data.verified,
+          verifyMsg: data.verify_msg,
+          repairAttempts: data.repair_attempts,
+        });
+      }
+      assistantMsg.meta = {
+        generator: `${data.generator || "ollama"} (inline edit)`,
+        retrieval_ms: 0,
+        latency_ms: data.latency_ms || Math.round(performance.now() - tStart),
+      };
     }
-    assistantMsg.meta = {
-      generator: `${data.generator || "ollama"} (inline edit)`,
-      retrieval_ms: 0,
-      latency_ms: data.latency_ms || Math.round(performance.now() - tStart),
-    };
   } catch (err) {
     assistantMsg.streaming = false;
     delete assistantMsg.stage;
@@ -1120,24 +1226,31 @@ $("#import-form").addEventListener("submit", async (e) => {
   }
 });
 
-/* ------------------------------------------------------ offline STT */
+/* ------------------------------------------------------ offline STT + Talk Mode */
 (function initSTT() {
-  const btn = $("#mic-btn");
-  if (!btn) return;
-  let recorder = null, stream = null, chunks = [], sttBusy = false;
+  const micBtn = $("#mic-btn");
+  const talkBtn = $("#talk-btn");
+  if (!micBtn && !talkBtn) return;
+  let recorder = null, stream = null, chunks = [], sttBusy = false, activeMode = "mic";
 
   const stopTracks = () => { if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; } };
 
-  btn.addEventListener("click", async () => {
+  async function toggleRecord(mode) {
     if (sttBusy) return;
+    if (mode === "talk" && isSpeaking) {
+      stopSpeaking();
+      return;
+    }
     if (recorder && recorder.state === "recording") {
       recorder.stop();
       return;
     }
+    stopSpeaking();
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       toast("Microphone not supported in this browser.");
       return;
     }
+    activeMode = mode;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? "audio/webm;codecs=opus" : "";
@@ -1145,14 +1258,18 @@ $("#import-form").addEventListener("submit", async (e) => {
       chunks = [];
       recorder.ondataavailable = (e) => { if (e.data && e.data.size > 0) chunks.push(e.data); };
       recorder.onstop = async () => {
-        btn.classList.remove("recording");
-        btn.title = "Transcribing...";
+        if (micBtn) micBtn.classList.remove("recording");
+        if (talkBtn) { talkBtn.classList.remove("listening"); $("#talk-lbl").textContent = "Thinking…"; }
         stopTracks();
         const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
         recorder = null;
-        if (blob.size < 200) { btn.title = "Voice input (offline Whisper)"; return; }
+        if (blob.size < 200) {
+          if (talkBtn) $("#talk-lbl").textContent = "Talk";
+          return;
+        }
         sttBusy = true;
-        btn.classList.add("busy");
+        if (micBtn) micBtn.classList.add("busy");
+        if (talkBtn) talkBtn.classList.add("busy");
         try {
           const fd = new FormData();
           fd.append("audio", blob, "recording.webm");
@@ -1161,34 +1278,171 @@ $("#import-form").addEventListener("submit", async (e) => {
           if (!r.ok) throw new Error(data.detail || r.statusText);
           const txt = (data.text || "").trim();
           if (txt) {
-            const q = $("#question");
-            q.value = q.value ? q.value.trimEnd() + " " + txt : txt;
-            q.dispatchEvent(new Event("input"));
-            q.focus();
+            if (activeMode === "talk") {
+              send(txt, { voiceMode: true });
+            } else {
+              const q = $("#question");
+              q.value = q.value ? q.value.trimEnd() + " " + txt : txt;
+              q.dispatchEvent(new Event("input"));
+              q.focus();
+            }
           } else {
             toast("No speech detected.");
           }
         } catch (err) {
-          toast("STT failed: " + err.message);
+          toast("Voice failed: " + err.message);
         } finally {
           sttBusy = false;
-          btn.classList.remove("busy");
-          btn.title = "Voice input (offline Whisper)";
+          if (micBtn) micBtn.classList.remove("busy");
+          if (talkBtn) {
+            talkBtn.classList.remove("busy");
+            if (!isSpeaking) $("#talk-lbl").textContent = "Talk";
+          }
         }
       };
       recorder.start();
-      btn.classList.add("recording");
-      btn.title = "Click to stop recording";
+      if (mode === "talk" && talkBtn) {
+        talkBtn.classList.add("listening");
+        $("#talk-lbl").textContent = "Listening…";
+      } else if (micBtn) {
+        micBtn.classList.add("recording");
+        micBtn.title = "Click to stop recording";
+      }
     } catch (err) {
       stopTracks();
       toast("Microphone access denied: " + err.message);
     }
-  });
+  }
+
+  if (micBtn) micBtn.addEventListener("click", () => toggleRecord("mic"));
+  if (talkBtn) talkBtn.addEventListener("click", () => { talkBtn.blur(); toggleRecord("talk"); });
+
+  // Long-press Space (2s) to start Talk Mode; release Space to send!
+  // Works anywhere except when actively editing code or typing into a non-empty input.
+  let spaceHoldTimer = null;
+  let spaceHoldStartedTalk = false;
+  function isActivelyTyping() {
+    const el = document.activeElement;
+    if (!el) return false;
+    if (el.id === "question") return el.value.trim().length > 0;
+    const tag = (el.tagName || "").toLowerCase();
+    return tag === "input" || tag === "textarea" || el.isContentEditable;
+  }
+  window.addEventListener("keydown", (e) => {
+    if (e.code !== "Space") return;
+    if (isActivelyTyping()) return;
+    e.preventDefault();
+    if (e.repeat) return;
+    if (isSpeaking) {
+      stopSpeaking();
+      return;
+    }
+    if (recorder && recorder.state === "recording" && activeMode === "talk") {
+      recorder.stop();
+      return;
+    }
+    clearTimeout(spaceHoldTimer);
+    spaceHoldStartedTalk = false;
+    if (talkBtn && !sttBusy) $("#talk-lbl").textContent = "Hold…";
+    spaceHoldTimer = setTimeout(() => {
+      spaceHoldTimer = null;
+      spaceHoldStartedTalk = true;
+      if ($("#question") && !$("#question").value.trim()) $("#question").value = "";
+      toggleRecord("talk");
+    }, 2000);
+  }, true);
+  window.addEventListener("keyup", (e) => {
+    if (e.code !== "Space") return;
+    if (spaceHoldTimer) {
+      clearTimeout(spaceHoldTimer);
+      spaceHoldTimer = null;
+      if (talkBtn && !isSpeaking && !sttBusy && !(recorder && recorder.state === "recording")) {
+        $("#talk-lbl").textContent = "Talk";
+      }
+    }
+    if (spaceHoldStartedTalk) {
+      spaceHoldStartedTalk = false;
+      if (recorder && recorder.state === "recording" && activeMode === "talk") {
+        recorder.stop();
+      }
+    }
+  }, true);
 })();
 
 /* ===================================================== Editable VS Code IDE + AI Editing Tool */
 const UI_MODE_KEY = "xyrus.ui_mode";
+const IDE_TABS_KEY = "xyrus.ide_tabs.v1";
 const ideDrafts = new Map(); // `${repo}:${path}` -> { content, savedContent, lang, diskPath }
+let openTabsByRepo = {}; // { [repo]: [{ path, language }] }
+try { openTabsByRepo = JSON.parse(localStorage.getItem(IDE_TABS_KEY) || "{}") || {}; } catch (_) { openTabsByRepo = {}; }
+function saveIdeTabs() {
+  try { localStorage.setItem(IDE_TABS_KEY, JSON.stringify(openTabsByRepo)); } catch (_) {}
+}
+function getRepoTabs(repo) {
+  if (!repo) return [];
+  if (!Array.isArray(openTabsByRepo[repo])) openTabsByRepo[repo] = [];
+  return openTabsByRepo[repo];
+}
+function ensureIdeTab(repo, path, language) {
+  if (!repo || !path) return;
+  const tabs = getRepoTabs(repo);
+  const existing = tabs.find((t) => t.path === path);
+  if (existing) {
+    if (language) existing.language = language;
+  } else {
+    tabs.push({ path, language: language || "text" });
+  }
+  saveIdeTabs();
+  renderIdeTabs();
+}
+function renderIdeTabs() {
+  const bar = $("#ide-tabs");
+  if (!bar) return;
+  const repo = ideState.repo || $("#repo").value;
+  const tabs = getRepoTabs(repo);
+  if (!tabs.length) {
+    bar.hidden = true;
+    bar.innerHTML = "";
+    return;
+  }
+  // Disambiguate duplicate basenames (e.g. frontend/index.html vs app/index.html)
+  const baseCounts = {};
+  tabs.forEach((t) => { const b = t.path.split("/").pop(); baseCounts[b] = (baseCounts[b] || 0) + 1; });
+  bar.hidden = false;
+  bar.innerHTML = tabs.map((t) => {
+    const base = t.path.split("/").pop();
+    const label = baseCounts[base] > 1 ? t.path.split("/").slice(-2).join("/") : base;
+    const dirty = isPathDirty(repo, t.path);
+    const active = t.path === ideState.path ? "active" : "";
+    return `<div class="ide-tab ${active}" data-tab="${esc(t.path)}" title="${esc(t.path)}">
+      <span class="t-dot ${dotClass(t.language)}"></span>
+      <span>${esc(label)}</span>
+      ${dirty ? `<span class="t-dirty" title="Unsaved changes"></span>` : ""}
+      <button type="button" class="t-close" data-tclose="${esc(t.path)}" title="Close tab">&times;</button>
+    </div>`;
+  }).join("");
+  const actEl = bar.querySelector(".ide-tab.active");
+  if (actEl) actEl.scrollIntoView({ inline: "nearest", block: "nearest" });
+}
+async function closeIdeTab(path, skipConfirm = false) {
+  const repo = ideState.repo || $("#repo").value;
+  if (!repo || !path) return;
+  if (!skipConfirm && isPathDirty(repo, path)) {
+    if (!confirm(`Discard unsaved changes in "${path}"?`)) return;
+  }
+  ideDrafts.delete(draftKey(repo, path));
+  const tabs = getRepoTabs(repo);
+  const idx = tabs.findIndex((t) => t.path === path);
+  if (idx !== -1) tabs.splice(idx, 1);
+  saveIdeTabs();
+  if (ideState.path === path) {
+    const next = tabs[Math.min(idx, tabs.length - 1)];
+    if (next) await openIdeFile(next.path);
+    else clearIdeEditor();
+  }
+  renderIdeTabs();
+  renderIdeTree();
+}
 const ideState = {
   repo: "",
   files: [],
@@ -1204,8 +1458,10 @@ const ideState = {
 };
 
 let aiEditCtrl = null;
-let pendingDiff = null; // { repo, path, oldContent, newContent, summary }
+let aiEditScope = "file"; // "file" | "multi"
+let pendingDiff = null; // single-file or multi-file diff state
 const aiOriginals = new Map(); // `${repo}::${path}` -> { content, wasSaved }
+const aiMultiOriginals = new Map(); // repo -> [{ path, content }]
 let hlDebounceTimer = null;
 let lastGutterCount = -1;
 
@@ -1277,12 +1533,21 @@ async function loadIdeFiles(repo, autoOpen = true) {
     ideState.repo = repo;
     ideState.files = r.files || [];
     $("#ide-file-count").textContent = String(ideState.files.length);
+    // Prune any saved tabs that no longer exist in this repo
+    const validSet = new Set(ideState.files.map((f) => f.path));
+    if (Array.isArray(openTabsByRepo[repo])) {
+      openTabsByRepo[repo] = openTabsByRepo[repo].filter((t) => validSet.has(t.path));
+      saveIdeTabs();
+    }
     renderIdeTree();
+    renderIdeTabs();
     if (autoOpen) {
       const stillValid = ideState.path && ideState.files.some((f) => f.path === ideState.path);
       if (!stillValid) {
+        const tabs = getRepoTabs(repo);
+        const tabFirst = tabs.length ? ideState.files.find((f) => f.path === tabs[0].path) : null;
         const readme = ideState.files.find((f) => !f.secondary && /^readme/i.test(f.path));
-        const first = readme || ideState.files.find((f) => !f.secondary) || ideState.files[0];
+        const first = tabFirst || readme || ideState.files.find((f) => !f.secondary) || ideState.files[0];
         if (first) await openIdeFile(first.path);
         else clearIdeEditor();
       }
@@ -1314,6 +1579,17 @@ function clearIdeEditor() {
   syncIdeSelectionUI();
 }
 
+function getPendingAiPaths() {
+  const set = new Set();
+  if (!pendingDiff) return set;
+  if (pendingDiff.mode === "multi" && Array.isArray(pendingDiff.edits)) {
+    pendingDiff.edits.forEach((e) => set.add(e.path));
+  } else if (pendingDiff.path) {
+    set.add(pendingDiff.path);
+  }
+  return set;
+}
+
 function renderIdeTree() {
   const q = ($("#ide-filter").value || "").trim().toLowerCase();
   const treeEl = $("#ide-tree");
@@ -1321,26 +1597,31 @@ function renderIdeTree() {
     treeEl.innerHTML = `<div class="no-chats">No indexed files</div>`;
     return;
   }
+  const pendingPaths = getPendingAiPaths();
   const dirtyBadge = (path) => (isPathDirty(ideState.repo, path) ? `<span class="dirty-dot" title="Unsaved changes"></span>` : "");
+  const aiBadge = (path) => (pendingPaths.has(path) ? `<span class="ai-pill" title="AI suggested update">AI</span>` : "");
 
   if (q) {
     const matches = ideState.files.filter((f) => f.path.toLowerCase().includes(q)).slice(0, 200);
     treeEl.innerHTML = matches.length
-      ? matches.map((f) => `<button type="button" class="tree-file ${f.path === ideState.path ? "active" : ""}" data-path="${esc(f.path)}" title="${esc(f.path)}"><span class="f-dot ${dotClass(f.language)}"></span><span class="f-name">${esc(f.path)}</span>${dirtyBadge(f.path)}</button>`).join("")
+      ? matches.map((f) => `<button type="button" class="tree-file ${f.path === ideState.path ? "active" : ""} ${pendingPaths.has(f.path) ? "ai-pending" : ""}" data-path="${esc(f.path)}" title="${esc(f.path)}"><span class="f-dot ${dotClass(f.language)}"></span><span class="f-name">${esc(f.path)}</span>${aiBadge(f.path)}${dirtyBadge(f.path)}</button>`).join("")
       : `<div class="no-chats">No matching files</div>`;
     return;
   }
 
-  const root = { dirs: new Map(), files: [], count: 0, secondary: false };
+  const root = { dirs: new Map(), files: [], count: 0, secondary: false, hasPending: false };
   for (const f of ideState.files) {
+    const isPend = pendingPaths.has(f.path);
     const parts = f.path.split("/");
     let cur = root;
     cur.count++;
+    if (isPend) cur.hasPending = true;
     for (let i = 0; i < parts.length - 1; i++) {
       const seg = parts[i];
-      if (!cur.dirs.has(seg)) cur.dirs.set(seg, { name: seg, dirs: new Map(), files: [], count: 0, secondary: i === 0 && f.secondary });
+      if (!cur.dirs.has(seg)) cur.dirs.set(seg, { name: seg, dirs: new Map(), files: [], count: 0, secondary: i === 0 && f.secondary, hasPending: false });
       cur = cur.dirs.get(seg);
       cur.count++;
+      if (isPend) cur.hasPending = true;
     }
     cur.files.push(f);
   }
@@ -1349,7 +1630,7 @@ function renderIdeTree() {
     let html = "";
     const dirs = [...node.dirs.values()].sort((a, b) => (a.secondary - b.secondary) || a.name.localeCompare(b.name));
     for (const d of dirs) {
-      const open = !d.secondary && depth < 1 ? "open" : "";
+      const open = d.hasPending || (!d.secondary && depth < 1) ? "open" : "";
       html += `<details class="tree-dir ${d.secondary ? "secondary" : ""}" ${open}>
         <summary><span class="chev">&#9654;</span><span>${esc(d.name)}</span><span class="dir-cnt">${d.count}</span></summary>
         <div class="tree-children">${renderNode(d, depth + 1)}</div>
@@ -1358,7 +1639,7 @@ function renderIdeTree() {
     const files = [...node.files].sort((a, b) => a.path.localeCompare(b.path));
     for (const f of files) {
       const fname = f.path.split("/").pop();
-      html += `<button type="button" class="tree-file ${f.path === ideState.path ? "active" : ""}" data-path="${esc(f.path)}" title="${esc(f.path)} (${f.lines} lines)"><span class="f-dot ${dotClass(f.language)}"></span><span class="f-name">${esc(fname)}</span>${dirtyBadge(f.path)}</button>`;
+      html += `<button type="button" class="tree-file ${f.path === ideState.path ? "active" : ""} ${pendingPaths.has(f.path) ? "ai-pending" : ""}" data-path="${esc(f.path)}" title="${esc(f.path)} (${f.lines} lines)"><span class="f-dot ${dotClass(f.language)}"></span><span class="f-name">${esc(fname)}</span>${aiBadge(f.path)}${dirtyBadge(f.path)}</button>`;
     }
     return html;
   }
@@ -1369,6 +1650,24 @@ $("#ide-filter").addEventListener("input", renderIdeTree);
 $("#ide-tree").addEventListener("click", (e) => {
   const btn = e.target.closest(".tree-file");
   if (btn) openIdeFile(btn.dataset.path);
+});
+$("#ide-tabs").addEventListener("click", (e) => {
+  const closeBtn = e.target.closest("[data-tclose]");
+  if (closeBtn) {
+    e.stopPropagation();
+    closeIdeTab(closeBtn.dataset.tclose);
+    return;
+  }
+  const tab = e.target.closest(".ide-tab");
+  if (tab && tab.dataset.tab !== ideState.path) openIdeFile(tab.dataset.tab);
+});
+$("#ide-tabs").addEventListener("auxclick", (e) => {
+  if (e.button !== 1) return;
+  const tab = e.target.closest(".ide-tab");
+  if (tab) {
+    e.preventDefault();
+    closeIdeTab(tab.dataset.tab);
+  }
 });
 
 function persistCurrentDraft() {
@@ -1507,6 +1806,7 @@ async function openIdeFile(path, startLine = null, endLine = null) {
 
     lastGutterCount = -1;
     syncEditorBuffer(ideState.content, true);
+    ensureIdeTab(repo, r.path, ideState.lang);
     renderIdeTree();
     updateCursorPosUI();
 
@@ -1543,11 +1843,21 @@ function syncIdeSelectionUI() {
     expSel.textContent = `Explain ${rangeTxt}`;
   }
   if (aiTarget) {
-    aiTarget.textContent = hasSel ? `Target: ${ideState.path} (${rangeTxt})` : `Target: ${ideState.path} (whole file)`;
+    if (aiEditScope === "multi") {
+      aiTarget.textContent = `Target: Multi-File (${ideState.repo || "project"})`;
+    } else {
+      aiTarget.textContent = hasSel ? `Target: ${ideState.path} (${rangeTxt})` : `Target: ${ideState.path} (whole file)`;
+    }
   }
   const revBtn = $("#ide-ai-revert-btn");
   if (revBtn) {
     revBtn.hidden = !aiOriginals.has(draftKey(ideState.repo, ideState.path));
+  }
+  const revAllBtn = $("#ide-ai-revert-all-btn");
+  if (revAllBtn) {
+    const multiBak = aiMultiOriginals.get(ideState.repo);
+    revAllBtn.hidden = !(multiBak && multiBak.length);
+    if (multiBak && multiBak.length) revAllBtn.textContent = `↺ Revert All (${multiBak.length})`;
   }
 }
 
@@ -1582,7 +1892,10 @@ function updateCursorPosUI() {
 codeInput.addEventListener("input", () => {
   const wasDirty = isIdeDirty();
   syncEditorBuffer(codeInput.value, false);
-  if (wasDirty !== isIdeDirty()) renderIdeTree();
+  if (wasDirty !== isIdeDirty()) {
+    renderIdeTree();
+    renderIdeTabs();
+  }
   updateCursorPosUI();
 });
 
@@ -1693,6 +2006,7 @@ async function saveIdeFile() {
     if (entry) entry.lines = r.total_lines;
     else await loadIdeFiles(ideState.repo, false);
     renderIdeTree();
+    renderIdeTabs();
     toast(`Saved ${ideState.path} & updated RAG index`, 2200);
     setTimeout(() => {
       ideState.justSavedFlash = false;
@@ -1714,6 +2028,7 @@ $("#ide-revert-btn").addEventListener("click", () => {
   ideDrafts.delete(draftKey(ideState.repo, ideState.path));
   syncEditorBuffer(ideState.savedContent, true);
   renderIdeTree();
+  renderIdeTabs();
   toast("Reverted to saved file", 1800);
 });
 
@@ -1763,6 +2078,9 @@ $("#ide-delete-file").addEventListener("click", async () => {
     await api(`/api/repos/${encodeURIComponent(ideState.repo)}/file?path=${encodeURIComponent(victim)}`, { method: "DELETE" });
     ideDrafts.delete(draftKey(ideState.repo, victim));
     aiOriginals.delete(draftKey(ideState.repo, victim));
+    const rTabs = getRepoTabs(ideState.repo);
+    const tIdx = rTabs.findIndex((t) => t.path === victim);
+    if (tIdx !== -1) { rTabs.splice(tIdx, 1); saveIdeTabs(); }
     ideState.path = "";
     await loadIdeFiles(ideState.repo, true);
     toast(`Deleted ${victim}`, 2200);
@@ -1837,6 +2155,42 @@ function toggleAiEditBar(forceOpen = null) {
   if (open) setTimeout(() => $("#ide-ai-input").focus(), 30);
 }
 
+$("#ide-scope-switch").addEventListener("click", (e) => {
+  const b = e.target.closest(".ai-scope-tab");
+  if (!b) return;
+  aiEditScope = b.dataset.scope === "multi" ? "multi" : "file";
+  document.querySelectorAll("#ide-scope-switch .ai-scope-tab").forEach((t) => t.classList.toggle("active", t.dataset.scope === aiEditScope));
+  syncIdeSelectionUI();
+});
+
+$("#ide-run-tests-btn").addEventListener("click", async () => {
+  const repo = $("#repo").value;
+  if (!repo) return;
+  const btn = $("#ide-run-tests-btn");
+  btn.disabled = true;
+  btn.textContent = "Testing…";
+  try {
+    const r = await api(`/api/repos/${encodeURIComponent(repo)}/run-tests`, { method: "POST" });
+    toast(r.ok ? `✓ Tests passed (${r.command})` : `✗ Tests failed (${r.command})`, 3500);
+    if (r.output) {
+      ensureSaved(chat);
+      chat.messages.push({
+        role: "assistant",
+        hideSources: true,
+        content: `### Test Run (\`${r.command}\`) — ${r.ok ? "**PASSED**" : "**FAILED**"}\n\n\`\`\`text\n${r.output.slice(0, 2500)}\n\`\`\``,
+      });
+      saveChats();
+      renderThread();
+      scrollDown(false, true);
+    }
+  } catch (err) {
+    toast("Test run failed: " + err.message, 4000);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Run Tests";
+  }
+});
+
 $("#ide-ai-tool-btn").addEventListener("click", () => toggleAiEditBar());
 $("#ide-ai-close").addEventListener("click", () => toggleAiEditBar(false));
 
@@ -1874,35 +2228,61 @@ async function runAiEdit(action = "better_code", instruction = "") {
   const runBtn = $("#ide-ai-run");
   statusRow.hidden = false;
   runBtn.disabled = true;
-  const hasSel = ideState.selStart != null && ideState.selEnd != null;
-  const scopeLabel = hasSel ? `${ideState.path} (L${ideState.selStart}-L${ideState.selEnd})` : ideState.path;
-  $("#ide-ai-status-txt").textContent = `AI is crafting improved code for ${scopeLabel}…`;
+  const isMulti = aiEditScope === "multi" && !(ideState.selStart != null && ideState.selEnd != null);
+  const hasSel = !isMulti && ideState.selStart != null && ideState.selEnd != null;
+  const scopeLabel = isMulti ? `multiple files in ${ideState.repo}` : (hasSel ? `${ideState.path} (L${ideState.selStart}-L${ideState.selEnd})` : ideState.path);
+  $("#ide-ai-status-txt").textContent = `AI is crafting & syntax-checking code for ${scopeLabel}…`;
 
   const snapshotRepo = ideState.repo;
   const snapshotPath = ideState.path;
   const snapshotContent = ideState.content;
 
   try {
-    const res = await fetch(`/api/repos/${encodeURIComponent(snapshotRepo)}/edit-ai`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal: aiEditCtrl.signal,
-      body: JSON.stringify({
-        path: snapshotPath,
-        content: snapshotContent,
-        instruction: instruction || null,
-        action,
-        start_line: hasSel ? ideState.selStart : null,
-        end_line: hasSel ? ideState.selEnd : null,
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.detail || res.statusText);
+    if (isMulti) {
+      const res = await fetch(`/api/repos/${encodeURIComponent(snapshotRepo)}/edit-multi`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: aiEditCtrl.signal,
+        body: JSON.stringify({
+          instruction: instruction || action,
+          action,
+          active_file: snapshotPath || null,
+          max_files: 3,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || res.statusText);
+      if (!data.edits || !data.edits.length) {
+        toast("No multi-file changes were needed.", 3000);
+      } else {
+        showMultiDiffPreview(snapshotRepo, data.edits);
+      }
+    } else {
+      const res = await fetch(`/api/repos/${encodeURIComponent(snapshotRepo)}/edit-ai`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: aiEditCtrl.signal,
+        body: JSON.stringify({
+          path: snapshotPath,
+          content: snapshotContent,
+          instruction: instruction || null,
+          action,
+          start_line: hasSel ? ideState.selStart : null,
+          end_line: hasSel ? ideState.selEnd : null,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || res.statusText);
 
-    if (ideState.repo !== snapshotRepo || ideState.path !== snapshotPath) {
-      await openIdeFile(snapshotPath);
+      if (ideState.repo !== snapshotRepo || ideState.path !== snapshotPath) {
+        await openIdeFile(snapshotPath);
+      }
+      showDiffPreview(snapshotRepo, snapshotPath, snapshotContent, data.new_content, data.summary || "Proposed AI improvements:", {
+        verified: data.verified,
+        verifyMsg: data.verify_msg,
+        repairAttempts: data.repair_attempts,
+      });
     }
-    showDiffPreview(snapshotRepo, snapshotPath, snapshotContent, data.new_content, data.summary || "Proposed AI improvements:");
   } catch (err) {
     if (err.name !== "AbortError") {
       toast("AI Edit: " + err.message, 4500);
@@ -1964,31 +2344,35 @@ function computeLineDiff(oldText, newText) {
   return ops;
 }
 
-function showDiffPreview(repo, path, oldContent, newContent, summaryMd) {
-  if (oldContent.replace(/\r\n/g, "\n") === newContent.replace(/\r\n/g, "\n")) {
-    toast("The code already matches the suggested version (no diff).", 3000);
-    return;
-  }
-  pendingDiff = { repo, path, oldContent, newContent };
+function renderSingleDiffBody(path, oldContent, newContent, summaryMd, verifyInfo = null, isMulti = false) {
   const ops = computeLineDiff(oldContent.replace(/\r\n/g, "\n"), newContent.replace(/\r\n/g, "\n"));
   const added = ops.filter((o) => o.type === "add").length;
   const removed = ops.filter((o) => o.type === "del").length;
 
-  $("#ide-diff-heading").textContent = `Permission to update ${path}?`;
   $("#ide-diff-stats").innerHTML = `<span class="add">+${added}</span><span class="del">-${removed}</span>`;
+  const vBadge = $("#ide-diff-verify");
+  if (verifyInfo && typeof verifyInfo.verified === "boolean") {
+    vBadge.hidden = false;
+    vBadge.className = "verify-pill " + (verifyInfo.verified ? "ok" : "warn");
+    const rep = verifyInfo.repairAttempts > 0 ? ` (auto-repaired)` : "";
+    vBadge.textContent = (verifyInfo.verified ? "✓ " : "⚠ ") + (verifyInfo.verifyMsg || (verifyInfo.verified ? "Syntax verified" : "Check syntax")) + rep;
+  } else {
+    vBadge.hidden = true;
+  }
   $("#ide-diff-summary").innerHTML = renderMarkdown(summaryMd || "");
 
-  // Render the ACTUAL full file lines with changed lines highlighted in-place and an inline permission bar right at the first change!
   let html = "";
   let firstChangeInserted = false;
   for (let i = 0; i < ops.length; i++) {
     const o = ops[i];
     if (o.type !== "ctx" && !firstChangeInserted) {
       firstChangeInserted = true;
+      const saveLbl = isMulti ? "&#10003; Allow &amp; Save All" : "&#10003; Allow &amp; Save";
+      const applyBtnHtml = isMulti ? "" : `<button type="button" class="ide-btn" data-diff-act="apply">Apply to Editor</button>`;
       html += `<div class="diff-inline-bar" id="diff-first-hunk">
         <span class="diff-inline-lbl">Proposed change on L${o.oldLn || o.newLn} (+${added} / -${removed})</span>
-        <button type="button" class="ide-btn accent" data-diff-act="save">&#10003; Allow &amp; Save</button>
-        <button type="button" class="ide-btn" data-diff-act="apply">Apply to Editor</button>
+        <button type="button" class="ide-btn accent" data-diff-act="save">${saveLbl}</button>
+        ${applyBtnHtml}
         <button type="button" class="ide-btn danger" data-diff-act="decline">&#10005; Decline</button>
       </div>`;
     }
@@ -2001,18 +2385,94 @@ function showDiffPreview(repo, path, oldContent, newContent, summaryMd) {
   $("#ide-code-scroll").hidden = true;
   $("#ide-diff-panel").hidden = false;
 
-  // Scroll directly to the first changed line in the file!
   const firstHunk = $("#diff-first-hunk");
   if (firstHunk) {
     requestAnimationFrame(() => firstHunk.scrollIntoView({ block: "center", behavior: "smooth" }));
   }
 }
 
+function showDiffPreview(repo, path, oldContent, newContent, summaryMd, verifyInfo = null) {
+  if (oldContent.replace(/\r\n/g, "\n") === newContent.replace(/\r\n/g, "\n")) {
+    toast("The code already matches the suggested version (no diff).", 3000);
+    return;
+  }
+  pendingDiff = { mode: "single", repo, path, oldContent, newContent, verifyInfo };
+  $("#ide-diff-files").hidden = true;
+  $("#ide-diff-apply").hidden = false;
+  $("#ide-diff-apply-save").innerHTML = "&#10003; Allow &amp; Save";
+  $("#ide-diff-heading").textContent = `Permission to update ${path}?`;
+  renderSingleDiffBody(path, oldContent, newContent, summaryMd, verifyInfo, false);
+  renderIdeTree();
+}
+
+function renderMultiDiffView() {
+  if (!pendingDiff || pendingDiff.mode !== "multi") return;
+  const edits = pendingDiff.edits;
+  const active = edits[pendingDiff.activeIdx] || edits[0];
+  const checkedCount = edits.filter((e) => e.checked).length;
+
+  $("#ide-diff-heading").textContent = `Multi-File Update (${edits.length} files)`;
+  $("#ide-diff-apply").hidden = true;
+  $("#ide-diff-apply-save").innerHTML = `&#10003; Allow &amp; Save Selected (${checkedCount})`;
+  $("#ide-diff-apply-save").disabled = checkedCount === 0;
+
+  const filesBar = $("#ide-diff-files");
+  filesBar.hidden = false;
+  filesBar.innerHTML = edits.map((ed, idx) => `
+    <div class="diff-file-tab ${idx === pendingDiff.activeIdx ? "active" : ""}" data-midx="${idx}">
+      <input type="checkbox" ${ed.checked ? "checked" : ""} data-mchk="${idx}" title="Include this file">
+      <span>${esc(ed.path)}</span>
+      <span style="color:${ed.verified ? "#4ade80" : "#fbbf24"}">${ed.verified ? "✓" : "⚠"}</span>
+    </div>`).join("");
+
+  renderSingleDiffBody(
+    active.path,
+    active.old_content,
+    active.new_content,
+    active.summary,
+    { verified: active.verified, verifyMsg: active.verify_msg, repairAttempts: active.repair_attempts },
+    true,
+  );
+}
+
+function showMultiDiffPreview(repo, edits) {
+  pendingDiff = {
+    mode: "multi",
+    repo,
+    activeIdx: 0,
+    edits: edits.map((e) => ({ ...e, checked: true })),
+  };
+  renderMultiDiffView();
+  renderIdeTree();
+}
+
+$("#ide-diff-files").addEventListener("click", (e) => {
+  if (!pendingDiff || pendingDiff.mode !== "multi") return;
+  const chk = e.target.closest("[data-mchk]");
+  if (chk) {
+    const idx = +chk.dataset.mchk;
+    pendingDiff.edits[idx].checked = chk.checked;
+    const cnt = pendingDiff.edits.filter((x) => x.checked).length;
+    $("#ide-diff-apply-save").innerHTML = `&#10003; Allow &amp; Save Selected (${cnt})`;
+    $("#ide-diff-apply-save").disabled = cnt === 0;
+    return;
+  }
+  const tab = e.target.closest(".diff-file-tab");
+  if (tab) {
+    pendingDiff.activeIdx = +tab.dataset.midx;
+    renderMultiDiffView();
+  }
+});
+
 function closeDiffPanel() {
   pendingDiff = null;
   $("#ide-diff-panel").hidden = true;
+  $("#ide-diff-files").hidden = true;
+  $("#ide-diff-apply").hidden = false;
+  $("#ide-diff-apply-save").disabled = false;
   $("#ide-diff-body").innerHTML = "";
   $("#ide-code-scroll").hidden = false;
+  renderIdeTree();
 }
 
 $("#ide-diff-discard").addEventListener("click", closeDiffPanel);
@@ -2041,6 +2501,29 @@ $("#ide-diff-apply").addEventListener("click", () => {
 
 $("#ide-diff-apply-save").addEventListener("click", async () => {
   if (!pendingDiff) return;
+  if (pendingDiff.mode === "multi") {
+    const chosen = pendingDiff.edits.filter((e) => e.checked);
+    if (!chosen.length) return;
+    const repo = pendingDiff.repo;
+    try {
+      await api(`/api/repos/${encodeURIComponent(repo)}/files/batch-save`, {
+        method: "POST",
+        body: JSON.stringify({ files: chosen.map((e) => ({ path: e.path, content: e.new_content })) }),
+      });
+      aiMultiOriginals.set(repo, chosen.map((e) => ({ path: e.path, content: e.old_content })));
+      chosen.forEach((e) => ideDrafts.delete(draftKey(repo, e.path)));
+      closeDiffPanel();
+      if (ideState.path && chosen.some((e) => e.path === ideState.path)) {
+        await openIdeFile(ideState.path);
+      }
+      await loadIdeFiles(repo, false);
+      syncIdeSelectionUI();
+      toast(`Saved & re-indexed ${chosen.length} files (Revert All available in AI Edit)`, 3000);
+    } catch (err) {
+      toast("Batch save failed: " + err.message, 4500);
+    }
+    return;
+  }
   const key = draftKey(pendingDiff.repo, pendingDiff.path);
   if (!aiOriginals.has(key)) {
     aiOriginals.set(key, { content: pendingDiff.oldContent, wasSaved: true });
@@ -2051,6 +2534,28 @@ $("#ide-diff-apply-save").addEventListener("click", async () => {
   closeDiffPanel();
   await saveIdeFile();
   syncIdeSelectionUI();
+});
+
+$("#ide-ai-revert-all-btn").addEventListener("click", async () => {
+  const repo = ideState.repo || $("#repo").value;
+  const bak = aiMultiOriginals.get(repo);
+  if (!repo || !bak || !bak.length) return;
+  try {
+    await api(`/api/repos/${encodeURIComponent(repo)}/files/batch-save`, {
+      method: "POST",
+      body: JSON.stringify({ files: bak }),
+    });
+    aiMultiOriginals.delete(repo);
+    bak.forEach((f) => ideDrafts.delete(draftKey(repo, f.path)));
+    if (ideState.path && bak.some((f) => f.path === ideState.path)) {
+      await openIdeFile(ideState.path);
+    }
+    await loadIdeFiles(repo, false);
+    syncIdeSelectionUI();
+    toast(`Reverted all ${bak.length} files to original`, 2500);
+  } catch (err) {
+    toast("Revert All failed: " + err.message, 4000);
+  }
 });
 
 $("#ide-ai-revert-btn").addEventListener("click", async () => {
@@ -2070,24 +2575,48 @@ $("#ide-ai-revert-btn").addEventListener("click", async () => {
   syncIdeSelectionUI();
 });
 
-async function previewChatCodeInIde(codeSnippet, msg) {
+function detectTargetFileForSnippet(codeSnippet, prevHeadingText, files) {
+  if (!Array.isArray(files) || !files.length) return "";
+  const firstTwo = String(codeSnippet || "").split("\n").slice(0, 2).join("\n");
+  const haystack = `${firstTwo}\n${prevHeadingText || ""}`.replace(/\\/g, "/").toLowerCase();
+  // 1. Exact full-path match (longest first)
+  const byLen = [...files].sort((a, b) => b.path.length - a.path.length);
+  for (const f of byLen) {
+    if (haystack.includes(f.path.toLowerCase())) return f.path;
+  }
+  // 2. Suffix / partial path match (e.g. "models/user.js" -> "backend/src/models/User.js", "auth.js" -> "backend/src/routes/auth.js")
+  const pathTokens = haystack.match(/[a-z0-9_.\-/]+\.[a-z0-9]{1,8}/g) || [];
+  for (const tok of pathTokens) {
+    const clean = tok.replace(/^\.?\//, "");
+    const match = byLen.find((f) => {
+      const p = f.path.toLowerCase();
+      return p === clean || p.endsWith("/" + clean);
+    });
+    if (match) return match.path;
+  }
+  return "";
+}
+
+async function previewChatCodeInIde(codeSnippet, msg, prevHeadingText = "") {
   const repo = $("#repo").value;
   if (!repo) return;
-  let targetPath = ideState.repo === repo && ideState.path ? ideState.path : "";
-  if (!targetPath && msg && Array.isArray(msg.citations) && msg.citations.length) {
-    targetPath = msg.citations[0].path;
-  }
-  if (!$("#app").classList.contains("ide-mode")) setUiMode("ide", Boolean(targetPath));
-  if (ideState.repo !== repo || !ideState.files.length) await loadIdeFiles(repo, !targetPath);
+  if (!$("#app").classList.contains("ide-mode")) setUiMode("ide", true);
+  if (ideState.repo !== repo || !ideState.files.length) await loadIdeFiles(repo, false);
+
+  // Detect the exact file targeted by this code block first!
+  let targetPath = detectTargetFileForSnippet(codeSnippet, prevHeadingText, ideState.files);
+  if (!targetPath && ideState.repo === repo && ideState.path) targetPath = ideState.path;
+  if (!targetPath && msg && Array.isArray(msg.citations) && msg.citations.length) targetPath = msg.citations[0].path;
+
   if (targetPath && ideState.path !== targetPath) {
     await openIdeFile(targetPath);
   }
   if (!ideState.path) {
-    toast("Open or create a target file in the Explorer first, then click Use in IDE.");
+    toast("Open or create a target file in the Explorer first, then click Use in Studio.");
     return;
   }
   let candidateContent = codeSnippet;
-  if (ideState.selStart != null && ideState.selEnd != null) {
+  if (ideState.selStart != null && ideState.selEnd != null && targetPath === ideState.path) {
     const lines = ideState.content.split("\n");
     const merged = [...lines.slice(0, ideState.selStart - 1), ...codeSnippet.split("\n"), ...lines.slice(ideState.selEnd)];
     candidateContent = merged.join("\n");
@@ -2099,9 +2628,7 @@ async function previewChatCodeInIde(codeSnippet, msg) {
     ideState.path,
     ideState.content,
     candidateContent,
-    ideState.selStart != null
-      ? `Previewing replacement for **${ideState.path}** lines **L${ideState.selStart}-L${ideState.selEnd}**:`
-      : `Previewing code replacement for **${ideState.path}**:`
+    `Previewing update for **${ideState.path}**:`
   );
 }
 

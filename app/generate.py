@@ -23,6 +23,7 @@ from .chunker import Chunk
 from .config import OLLAMA_BASE_URL
 from .nlp import QueryAnalysis, extract_entities, is_code_edit_query, is_general_concept_query
 from .retrieval import Hit, is_secondary_path
+from .verify import verify_syntax
 
 OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "qwen2.5-coder:3b")
 OLLAMA_NUM_CTX = int(os.environ.get("OLLAMA_NUM_CTX", "8192"))
@@ -217,18 +218,31 @@ def should_hide_sources(text: str, hits: Optional[List[Hit]] = None) -> bool:
     return False
 
 
-def _chat(system: str, user: str, num_predict: int = -1) -> str:
+def _trim_history(history: Optional[List[dict]], max_messages: int = 8, max_chars: int = 600) -> List[dict]:
+    """Keep the last few turns bounded so history never crowds out RAG context or balloons prompt size."""
+    if not history:
+        return []
+    out: List[dict] = []
+    for m in history[-max_messages:]:
+        role = m.get("role")
+        content = str(m.get("content") or "").strip()
+        if role in ("user", "assistant") and content:
+            if len(content) > max_chars:
+                content = content[:max_chars].rstrip() + "…"
+            out.append({"role": role, "content": content})
+    return out
+
+
+def _chat(system: str, user: str, num_predict: int = -1, history: Optional[List[dict]] = None, temperature: float = 0.2) -> str:
     url = f"{OLLAMA_BASE_URL}/api/chat"
+    messages = [{"role": "system", "content": system}] + _trim_history(history) + [{"role": "user", "content": user}]
     payload = {
         "model": OLLAMA_MODEL,
         "stream": False,
         "think": False,
         "keep_alive": "15m",
-        "options": {"num_ctx": OLLAMA_NUM_CTX, "temperature": 0.2, "num_predict": num_predict},
-        "messages": [
-            {"role": "system", "content": system},
-            {"role": "user", "content": user},
-        ],
+        "options": {"num_ctx": OLLAMA_NUM_CTX, "temperature": temperature, "num_predict": num_predict},
+        "messages": messages,
     }
     req = urllib.request.Request(
         url,
@@ -241,19 +255,17 @@ def _chat(system: str, user: str, num_predict: int = -1) -> str:
     return (data.get("message") or {}).get("content", "").strip()
 
 
-def _chat_stream(system: str, user: str, num_predict: int = -1):
+def _chat_stream(system: str, user: str, num_predict: int = -1, history: Optional[List[dict]] = None):
     """Yield text chunks from Ollama /api/chat as they are generated."""
     url = f"{OLLAMA_BASE_URL}/api/chat"
+    messages = [{"role": "system", "content": system}] + _trim_history(history) + [{"role": "user", "content": user}]
     payload = {
         "model": OLLAMA_MODEL,
         "stream": True,
         "think": False,
         "keep_alive": "15m",
         "options": {"num_ctx": OLLAMA_NUM_CTX, "temperature": 0.2, "num_predict": num_predict},
-        "messages": [
-            {"role": "system", "content": system},
-            {"role": "user", "content": user},
-        ],
+        "messages": messages,
     }
     req = urllib.request.Request(
         url,
@@ -277,19 +289,30 @@ def _chat_stream(system: str, user: str, num_predict: int = -1):
                 break
 
 
-def stream_answer(question: str, hits: List[Hit]):
+VOICE_STYLE_ADDON = (
+    "\n\nVOICE MODE: The user is listening to your answer spoken aloud to understand the codebase. "
+    "Explain clearly and conversationally in plain spoken English (3-6 concise sentences). "
+    "Avoid long code blocks, markdown tables, or reading raw symbols; mention key file and function names naturally."
+)
+
+
+def _sys(prompt: str, voice_mode: bool = False) -> str:
+    return prompt + VOICE_STYLE_ADDON if voice_mode else prompt
+
+
+def stream_answer(question: str, hits: List[Hit], history: Optional[List[dict]] = None, voice_mode: bool = False):
     if llm_available() and hits:
-        yield from _chat_stream(SYSTEM_PROMPT, f"{build_context(hits)}\n\nQuestion: {question}")
+        yield from _chat_stream(_sys(SYSTEM_PROMPT, voice_mode), f"{build_context(hits)}\n\nQuestion: {question}", history=history)
     else:
         yield extractive_answer(question, hits)
 
 
-def stream_repo_overview(repo_name: str, question: str, chunks: List[Chunk]):
+def stream_repo_overview(repo_name: str, question: str, chunks: List[Chunk], history: Optional[List[dict]] = None, voice_mode: bool = False):
     if not chunks:
         return (iter(["This repository has no indexed files matching the current filters."]), "extractive", [])
     repo_map_xml, file_hits = build_repo_map(repo_name, chunks)
     if llm_available():
-        gen = _chat_stream(OVERVIEW_PROMPT, f"{repo_map_xml}\n\nQuestion: {question}")
+        gen = _chat_stream(_sys(OVERVIEW_PROMPT, voice_mode), f"{repo_map_xml}\n\nQuestion: {question}", history=history)
         return (gen, f"ollama:{OLLAMA_MODEL} (repo_map)", file_hits)
     return (iter([extractive_repo_overview(repo_name, chunks, file_hits)]), "extractive", file_hits)
 
@@ -317,8 +340,8 @@ def stream_walkthrough(path: str, lines: List[str], start: int, end: int):
         s = e + 1
 
 
-def generate_with_ollama(question: str, hits: List[Hit]) -> str:
-    return _chat(SYSTEM_PROMPT, f"{build_context(hits)}\n\nQuestion: {question}")
+def generate_with_ollama(question: str, hits: List[Hit], history: Optional[List[dict]] = None) -> str:
+    return _chat(SYSTEM_PROMPT, f"{build_context(hits)}\n\nQuestion: {question}", history=history)
 
 
 # ---------------------------------------------------------------- query router + repo map
@@ -428,17 +451,17 @@ def analyze_query(question: str, repo_paths=(), repo_symbols=()) -> QueryAnalysi
     )
 
 
-def stream_general_concept(question: str):
+def stream_general_concept(question: str, history: Optional[List[dict]] = None, voice_mode: bool = False):
     if llm_available():
-        yield from _chat_stream(GENERAL_CONCEPT_PROMPT, question)
+        yield from _chat_stream(_sys(GENERAL_CONCEPT_PROMPT, voice_mode), question, history=history)
     else:
         yield "Ollama is not running. Start Ollama to answer general conceptual questions."
 
 
-def general_concept(question: str) -> dict:
+def general_concept(question: str, history: Optional[List[dict]] = None) -> dict:
     if llm_available():
         try:
-            return {"answer": _chat(GENERAL_CONCEPT_PROMPT, question), "generator": f"ollama:{OLLAMA_MODEL} (concept)"}
+            return {"answer": _chat(GENERAL_CONCEPT_PROMPT, question, history=history), "generator": f"ollama:{OLLAMA_MODEL} (concept)"}
         except Exception as exc:
             return {"answer": f"(LLM call failed: {type(exc).__name__}: {exc})", "generator": "error"}
     return {"answer": "Ollama is not running.", "generator": "extractive"}
@@ -639,13 +662,13 @@ def extractive_repo_overview(repo_name: str, chunks: List[Chunk], file_hits: Lis
     return "\n".join(lines)
 
 
-def repo_overview(repo_name: str, question: str, chunks: List[Chunk]) -> Tuple[dict, List[Hit]]:
+def repo_overview(repo_name: str, question: str, chunks: List[Chunk], history: Optional[List[dict]] = None) -> Tuple[dict, List[Hit]]:
     if not chunks:
         return ({"answer": "This repository has no indexed files matching the current filters.", "generator": "extractive"}, [])
     repo_map_xml, file_hits = build_repo_map(repo_name, chunks)
     if llm_available():
         try:
-            ans = _chat(OVERVIEW_PROMPT, f"{repo_map_xml}\n\nQuestion: {question}")
+            ans = _chat(OVERVIEW_PROMPT, f"{repo_map_xml}\n\nQuestion: {question}", history=history)
             return ({"answer": ans, "generator": f"ollama:{OLLAMA_MODEL} (repo_map)"}, file_hits)
         except Exception as exc:
             fallback = extractive_repo_overview(repo_name, chunks, file_hits)
@@ -731,10 +754,10 @@ def extractive_answer(question: str, hits: List[Hit]) -> str:
     return "\n".join(lines)
 
 
-def answer(question: str, hits: List[Hit]) -> dict:
+def answer(question: str, hits: List[Hit], history: Optional[List[dict]] = None) -> dict:
     if llm_available() and hits:
         try:
-            return {"answer": generate_with_ollama(question, hits), "generator": f"ollama:{OLLAMA_MODEL}"}
+            return {"answer": generate_with_ollama(question, hits, history=history), "generator": f"ollama:{OLLAMA_MODEL}"}
         except Exception as exc:  # network error, bad key, ...
             text = extractive_answer(question, hits)
             return {"answer": f"(LLM call failed: {type(exc).__name__}: {exc}; showing extractive answer)\n\n{text}",
@@ -766,11 +789,13 @@ def stream_improve_code(
     target_path: Optional[str] = None,
     file_lines: Optional[List[str]] = None,
     sel_range: Optional[Tuple[int, int]] = None,
+    history: Optional[List[dict]] = None,
+    voice_mode: bool = False,
 ):
     target_block = _build_target_block(target_path, file_lines, sel_range)
     ctx_block = build_context(hits, max_chars=2000, max_total_chars=8000) if hits else "<context></context>"
     if llm_available() and (hits or target_block):
-        yield from _chat_stream(IMPROVE_CODE_PROMPT, f"{target_block}{ctx_block}\n\nDeveloper request: {question}")
+        yield from _chat_stream(_sys(IMPROVE_CODE_PROMPT, voice_mode), f"{target_block}{ctx_block}\n\nDeveloper request: {question}", history=history)
     else:
         yield extractive_answer(question, hits)
 
@@ -781,12 +806,13 @@ def improve_code(
     target_path: Optional[str] = None,
     file_lines: Optional[List[str]] = None,
     sel_range: Optional[Tuple[int, int]] = None,
+    history: Optional[List[dict]] = None,
 ) -> dict:
     target_block = _build_target_block(target_path, file_lines, sel_range)
     ctx_block = build_context(hits, max_chars=2000, max_total_chars=8000) if hits else "<context></context>"
     if llm_available() and (hits or target_block):
         try:
-            text = _chat(IMPROVE_CODE_PROMPT, f"{target_block}{ctx_block}\n\nDeveloper request: {question}")
+            text = _chat(IMPROVE_CODE_PROMPT, f"{target_block}{ctx_block}\n\nDeveloper request: {question}", history=history)
             return {"answer": text, "generator": f"ollama:{OLLAMA_MODEL} (improve)"}
         except Exception as exc:
             fb = extractive_answer(question, hits)
@@ -801,6 +827,8 @@ def stream_better_scope(
     hits: List[Hit],
     target_path: Optional[str] = None,
     file_lines: Optional[List[str]] = None,
+    history: Optional[List[dict]] = None,
+    voice_mode: bool = False,
 ):
     if not chunks:
         return (iter(["This repository has no indexed files matching the current filters."]), "extractive", [])
@@ -810,7 +838,7 @@ def stream_better_scope(
     ctx_block = build_context(combined_hits, max_chars=1600, max_total_chars=5500)
     if llm_available():
         user_msg = f"{repo_map_xml}\n\n{target_block}{ctx_block}\n\nDeveloper request: {question}"
-        return (_chat_stream(BETTER_SCOPE_PROMPT, user_msg), f"ollama:{OLLAMA_MODEL} (scope)", combined_hits)
+        return (_chat_stream(_sys(BETTER_SCOPE_PROMPT, voice_mode), user_msg, history=history), f"ollama:{OLLAMA_MODEL} (scope)", combined_hits)
     return (iter([extractive_repo_overview(repo_name, chunks, file_hits)]), "extractive", combined_hits)
 
 
@@ -821,6 +849,7 @@ def better_scope(
     hits: List[Hit],
     target_path: Optional[str] = None,
     file_lines: Optional[List[str]] = None,
+    history: Optional[List[dict]] = None,
 ) -> Tuple[dict, List[Hit]]:
     if not chunks:
         return ({"answer": "This repository has no indexed files matching the current filters.", "generator": "extractive"}, [])
@@ -831,7 +860,7 @@ def better_scope(
     if llm_available():
         try:
             user_msg = f"{repo_map_xml}\n\n{target_block}{ctx_block}\n\nDeveloper request: {question}"
-            ans = _chat(BETTER_SCOPE_PROMPT, user_msg)
+            ans = _chat(BETTER_SCOPE_PROMPT, user_msg, history=history)
             return ({"answer": ans, "generator": f"ollama:{OLLAMA_MODEL} (scope)"}, combined_hits)
         except Exception as exc:
             fb = extractive_repo_overview(repo_name, chunks, file_hits)
@@ -980,16 +1009,40 @@ def ai_edit_code(
         f"Remember: output SUMMARY: bullets followed by CODE: with one ```{ext} fenced block containing ONLY the complete replacement for <target_code>."
     )
 
-    raw = _chat(AI_EDIT_TOOL_PROMPT, user_prompt)
+    raw = _chat(AI_EDIT_TOOL_PROMPT, user_prompt, temperature=0.0)
     if is_refusal_answer(raw):
         raise ValueError(raw)
     summary, replacement = _parse_ai_edit_output(raw, target_text)
 
-    if is_range and lines:
-        new_full_lines = lines[:s - 1] + replacement.splitlines() + lines[e:]
-        new_full_text = "\n".join(new_full_lines) + ("\n" if full_text.endswith("\n") else "")
-    else:
-        new_full_text = replacement + ("\n" if full_text.endswith("\n") and not replacement.endswith("\n") else "")
+    def _merge(repl: str) -> str:
+        if is_range and lines:
+            merged_lines = lines[:s - 1] + repl.splitlines() + lines[e:]
+            return "\n".join(merged_lines) + ("\n" if full_text.endswith("\n") else "")
+        return repl + ("\n" if full_text.endswith("\n") and not repl.endswith("\n") else "")
+
+    new_full_text = _merge(replacement)
+
+    # Auto Syntax-Check & Self-Repair Loop (up to 2 repair attempts before showing diff!)
+    verified, verify_msg = verify_syntax(path, new_full_text)
+    repair_attempts = 0
+    while not verified and repair_attempts < 2:
+        repair_attempts += 1
+        repair_prompt = (
+            f"Your previous edit for `{path}` has a syntax error:\n"
+            f"ERROR: {verify_msg}\n\n"
+            f"Previous code:\n```{ext}\n{replacement}\n```\n\n"
+            f"Fix ONLY the syntax error while preserving the requested improvements.\n"
+            f"Output SUMMARY: followed by CODE: with one ```{ext} fenced block."
+        )
+        try:
+            repair_raw = _chat(AI_EDIT_TOOL_PROMPT, repair_prompt, temperature=0.0)
+            if not is_refusal_answer(repair_raw):
+                _, fixed_repl = _parse_ai_edit_output(repair_raw, replacement)
+                fixed_full = _merge(fixed_repl)
+                ok2, msg2 = verify_syntax(path, fixed_full)
+                replacement, new_full_text, verified, verify_msg = fixed_repl, fixed_full, ok2, msg2
+        except Exception:
+            break
 
     return {
         "path": path,
@@ -999,5 +1052,8 @@ def ai_edit_code(
         "summary": summary,
         "replacement": replacement,
         "new_content": new_full_text,
+        "verified": verified,
+        "verify_msg": verify_msg,
+        "repair_attempts": repair_attempts,
         "generator": f"ollama:{OLLAMA_MODEL}",
     }

@@ -55,6 +55,8 @@ from .ingest import SKIP_DIRS, TEXT_EXTS_EXTRA, load_chunks, resolve_source
 from .retrieval import MODES, Filters, Hit, is_secondary_path, locate, search
 from .security import SENSITIVE_FILENAMES, is_inside, is_sensitive_file, redact_secrets, safe_repo_name
 from .stt import transcribe_bytes
+from .nlp import extract_entities
+from .verify import run_repo_tests
 
 app = FastAPI(title="Xyrus")
 STATIC = PROJECT_ROOT / "app" / "static"
@@ -79,6 +81,11 @@ class ImportIn(BaseModel):
     name: Optional[str] = Field(None, max_length=60)
 
 
+class HistoryMsg(BaseModel):
+    role: str = Field(..., max_length=20)
+    content: str = Field(..., max_length=2000)
+
+
 class AskIn(BaseModel):
     repo: str
     question: str = Field(..., min_length=2, max_length=2000)
@@ -89,6 +96,8 @@ class AskIn(BaseModel):
     active_file: Optional[str] = Field(None, max_length=500)
     sel_start: Optional[int] = Field(None, ge=1, le=200000)
     sel_end: Optional[int] = Field(None, ge=1, le=200000)
+    history: list[HistoryMsg] = Field(default_factory=list, max_length=12)
+    voice_mode: bool = False
 
 
 class SaveFileIn(BaseModel):
@@ -104,6 +113,23 @@ class AiEditIn(BaseModel):
     action: str = Field("better_code", max_length=40)
     start_line: Optional[int] = Field(None, ge=1, le=200000)
     end_line: Optional[int] = Field(None, ge=1, le=200000)
+
+
+class MultiEditIn(BaseModel):
+    instruction: str = Field(..., min_length=2, max_length=1500)
+    action: str = Field("custom", max_length=40)
+    paths: Optional[list[str]] = Field(None, max_length=6)
+    active_file: Optional[str] = Field(None, max_length=500)
+    max_files: int = Field(3, ge=1, le=5)
+
+
+class BatchFileItem(BaseModel):
+    path: str = Field(..., min_length=1, max_length=500)
+    content: str = Field(..., max_length=1_000_000)
+
+
+class BatchSaveIn(BaseModel):
+    files: list[BatchFileItem] = Field(..., min_length=1, max_length=10)
 
 
 class LocateIn(BaseModel):
@@ -526,6 +552,124 @@ def edit_repo_file_ai(name: str, body: AiEditIn):
     return {**res, "latency_ms": round(latency, 1)}
 
 
+@app.post("/api/repos/{name}/edit-multi")
+def edit_repo_multi_ai(name: str, body: MultiEditIn):
+    """Find the most relevant primary files and generate syntax-verified AI edits across them."""
+    idx = _get(name)
+    t0 = time.perf_counter()
+    repo_paths = {c.path for c in idx.chunks if not is_secondary_path(c.path)}
+    repo_symbols = {c.symbol for c in idx.chunks if c.symbol_type in ("function", "method", "class")}
+
+    target_paths: list[str] = []
+    if body.paths:
+        for p in body.paths:
+            try:
+                clean = _clean_rel(p)
+                if clean in repo_paths and clean not in target_paths:
+                    target_paths.append(clean)
+            except ValueError:
+                continue
+    else:
+        ner_files, _, _, _, _ = extract_entities(body.instruction, repo_paths, repo_symbols)
+        for p in ner_files:
+            if p in repo_paths and p not in target_paths:
+                target_paths.append(p)
+        hits = search(idx, body.instruction, "hybrid_rerank", 12, Filters(code_only=True))
+        for h in hits:
+            p = h.chunk.path
+            if p in repo_paths and p not in target_paths:
+                target_paths.append(p)
+            if len(target_paths) >= body.max_files:
+                break
+        if body.active_file and body.active_file in repo_paths and body.active_file not in target_paths and len(target_paths) < body.max_files:
+            target_paths.append(body.active_file)
+
+    target_paths = target_paths[: body.max_files]
+    if not target_paths:
+        raise HTTPException(400, "Could not find any matching code files to edit.")
+
+    ctx_hits = search(idx, body.instruction[:400], "hybrid", 4)
+    edits = []
+    for rel in target_paths:
+        raw = _raw_file_text(idx, rel)
+        if raw is None:
+            continue
+        norm_old = raw.replace("\r\n", "\n")
+        safe_old, _ = redact_secrets(norm_old)
+        lang = next((c.language for c in idx.chunks if c.path == rel), detect_language(rel))
+        try:
+            res = ai_edit_code(
+                path=rel,
+                language=lang,
+                full_text=safe_old,
+                instruction=body.instruction,
+                action=body.action,
+                context_hits=ctx_hits,
+            )
+            if res["new_content"].replace("\r\n", "\n") != norm_old:
+                edits.append({
+                    "path": rel,
+                    "language": lang,
+                    "summary": res["summary"],
+                    "old_content": norm_old,
+                    "new_content": res["new_content"],
+                    "verified": res.get("verified", True),
+                    "verify_msg": res.get("verify_msg", ""),
+                    "repair_attempts": res.get("repair_attempts", 0),
+                })
+        except Exception:
+            continue
+
+    latency = (time.perf_counter() - t0) * 1000
+    feedback.log_query(idx.name, f"[Multi-Edit:{len(edits)} files] {body.instruction}"[:500], "ide_multi_edit", latency, len(edits), f"ollama:{OLLAMA_MODEL}")
+    return {
+        "repo": idx.name,
+        "edits": edits,
+        "considered_files": target_paths,
+        "latency_ms": round(latency, 1),
+        "generator": f"ollama:{OLLAMA_MODEL}",
+    }
+
+
+@app.post("/api/repos/{name}/files/batch-save")
+def batch_save_repo_files(name: str, body: BatchSaveIn):
+    """Save and incrementally re-index multiple files in one call (used by Allow All and Revert All)."""
+    idx = _get(name)
+    saved: list[str] = []
+    with _import_lock:
+        root, _ = _resolve_repo_root(idx, ensure_writable=True)
+        if root is None:
+            raise HTTPException(500, "Could not resolve writable directory for repository.")
+        for item in body.files:
+            try:
+                clean = _clean_rel(item.path)
+            except ValueError as e:
+                raise HTTPException(400, str(e))
+            if is_sensitive_file(Path(clean)):
+                continue
+            normalized = item.content.replace("\r\n", "\n")
+            if len(normalized.encode("utf-8", "replace")) > 1_000_000:
+                continue
+            target = root.joinpath(*clean.split("/"))
+            if not is_inside(target, root):
+                raise HTTPException(400, f"Invalid path: {clean}")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(normalized, encoding="utf-8", newline="\n")
+            idx.upsert_file(clean, normalized)
+            saved.append(clean)
+        registry.put(idx)
+    return {"ok": True, "repo": idx.name, "saved": saved, "count": len(saved)}
+
+
+@app.post("/api/repos/{name}/run-tests")
+def run_tests_endpoint(name: str):
+    idx = _get(name)
+    root, _ = _resolve_repo_root(idx, ensure_writable=False)
+    if root is None:
+        raise HTTPException(404, "Repository files not found on disk.")
+    return run_repo_tests(root)
+
+
 @app.get("/api/repos/{name}/download")
 def download_repo_zip(name: str):
     idx = _get(name)
@@ -599,22 +743,23 @@ def ask(body: AskIn):
         _remember_file(body.session_id, idx.name, active_valid)
     route = qa.intent
     rng = qa.line_range or (_active_selection(body) if not explicit_path and active_valid else None)
+    hist = [{"role": m.role, "content": m.content} for m in body.history]
 
     if route == "general_concept":
         t_retrieval = (time.perf_counter() - t0) * 1000
         hits = []
-        result = general_concept(body.question)
+        result = general_concept(body.question, history=hist)
     elif route == "overview":
         allowed_chunks = [c for c in idx.chunks if filt.allows(c)]
         t_retrieval = (time.perf_counter() - t0) * 1000
-        result, hits = repo_overview(idx.name, body.question, allowed_chunks)
+        result, hits = repo_overview(idx.name, body.question, allowed_chunks, history=hist)
     elif route == "scope":
         allowed_chunks = [c for c in idx.chunks if filt.allows(c)]
         hits = search(idx, body.question, body.mode, body.k, filt)
         t_retrieval = (time.perf_counter() - t0) * 1000
         focus_path = explicit_path or active_valid
         focus_lines = _file_lines(idx, focus_path) if focus_path else None
-        result, hits = better_scope(idx.name, body.question, allowed_chunks, hits, focus_path, focus_lines)
+        result, hits = better_scope(idx.name, body.question, allowed_chunks, hits, focus_path, focus_lines, history=hist)
     elif route in ("improve", "code_edit"):
         hits = search(idx, body.question, body.mode, body.k, filt)
         t_retrieval = (time.perf_counter() - t0) * 1000
@@ -625,7 +770,7 @@ def ask(body: AskIn):
             hits = extra + hits
             for rank_i, h_item in enumerate(hits, 1):
                 h_item.rank = rank_i
-        result = improve_code(body.question, hits, focus_path, focus_lines, rng)
+        result = improve_code(body.question, hits, focus_path, focus_lines, rng, history=hist)
     else:
         q_rng = line_range(body.question)
         target_path = explicit_path or (_last_file.get((body.session_id or "default", idx.name)) if q_rng else None)
@@ -660,7 +805,7 @@ def ask(body: AskIn):
                     except Exception as exc:
                         result = {"answer": f"(LLM call failed: {type(exc).__name__}: {exc})", "generator": "error"}
             if result is None:
-                result = answer(body.question, hits)
+                result = answer(body.question, hits, history=hist)
     latency = (time.perf_counter() - t0) * 1000
     hide_src = (route == "general_concept") or should_hide_sources(result.get("answer", ""), hits)
     shown_hits = [] if hide_src else hits
@@ -711,15 +856,17 @@ def ask_stream(body: AskIn):
         tok_iter = None
         fallback_fn = None
 
+        hist = [{"role": m.role, "content": m.content} for m in body.history]
+        vm = body.voice_mode
         if route == "general_concept":
             t_retrieval = (time.perf_counter() - t0) * 1000
             generator = f"ollama:{OLLAMA_MODEL} (concept)"
             hits = []
-            tok_iter = stream_general_concept(body.question)
+            tok_iter = stream_general_concept(body.question, history=hist, voice_mode=vm)
         elif route == "overview":
             allowed_chunks = [c for c in idx.chunks if filt.allows(c)]
             t_retrieval = (time.perf_counter() - t0) * 1000
-            tok_iter, generator, hits = stream_repo_overview(idx.name, body.question, allowed_chunks)
+            tok_iter, generator, hits = stream_repo_overview(idx.name, body.question, allowed_chunks, history=hist, voice_mode=vm)
             fallback_fn = lambda: extractive_repo_overview(idx.name, allowed_chunks, hits)
         elif route == "scope":
             allowed_chunks = [c for c in idx.chunks if filt.allows(c)]
@@ -727,7 +874,7 @@ def ask_stream(body: AskIn):
             t_retrieval = (time.perf_counter() - t0) * 1000
             focus_path = explicit_path or active_valid
             focus_lines = _file_lines(idx, focus_path) if focus_path else None
-            tok_iter, generator, hits = stream_better_scope(idx.name, body.question, allowed_chunks, hits, focus_path, focus_lines)
+            tok_iter, generator, hits = stream_better_scope(idx.name, body.question, allowed_chunks, hits, focus_path, focus_lines, history=hist, voice_mode=vm)
             fallback_fn = lambda: extractive_answer(body.question, hits)
         elif route in ("improve", "code_edit"):
             hits = search(idx, body.question, body.mode, body.k, filt)
@@ -740,7 +887,7 @@ def ask_stream(body: AskIn):
                 for rank_i, h_item in enumerate(hits, 1):
                     h_item.rank = rank_i
             generator = f"ollama:{OLLAMA_MODEL} ({route})"
-            tok_iter = stream_improve_code(body.question, hits, focus_path, focus_lines, sel_rng)
+            tok_iter = stream_improve_code(body.question, hits, focus_path, focus_lines, sel_rng, history=hist, voice_mode=vm)
             fallback_fn = lambda: extractive_answer(body.question, hits)
         elif q_rng and not target_path:
             t_retrieval = (time.perf_counter() - t0) * 1000
@@ -766,7 +913,7 @@ def ask_stream(body: AskIn):
                     generator = f"ollama:{OLLAMA_MODEL} (walkthrough)"
                     tok_iter = stream_walkthrough(path, lines, start, end)
             if tok_iter is None:
-                tok_iter = stream_answer(body.question, hits)
+                tok_iter = stream_answer(body.question, hits, history=hist, voice_mode=vm)
                 fallback_fn = lambda: extractive_answer(body.question, hits)
 
         yield _sse("meta", {
