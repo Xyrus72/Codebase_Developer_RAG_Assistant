@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Xyrus</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%2310a37f'/%3E%3Ctext x='16' y='22' font-size='19' font-family='Arial' font-weight='700' text-anchor='middle' fill='white'%3EX%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/static/style.css?v=39">
+  <link rel="stylesheet" href="/static/style.css?v=47">
 </head>
 <body>
 <div class="app" id="app">
@@ -89,9 +89,15 @@
             <span class="ide-count" id="ide-file-count">0</span>
           </div>
           <div class="ide-exp-btns">
-            <button type="button" class="ide-mini-btn" id="ide-open-folder-btn" title="Open a local folder path or Git URL">Open Folder</button>
-            <button type="button" class="ide-mini-btn" id="ide-new-file-btn" title="Create new file">+ New</button>
-            <button type="button" class="ide-mini-btn" id="ide-export-btn" title="Download project as .zip">ZIP</button>
+            <button type="button" class="ide-icon-act" id="ide-new-file-btn" title="New File..." aria-label="New File">
+              <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path fill-rule="evenodd" clip-rule="evenodd" d="M9.5 1.1l3.4 3.5.1.4v2h-1V6H8V2H3v11h4v1H2.5l-.5-.5v-12l.5-.5h6.7l.3.1zM9 2v3h2.9L9 2zm4 14h-1v-3H9v-1h3V9h1v3h3v1h-3v3z"/></svg>
+            </button>
+            <button type="button" class="ide-icon-act" id="ide-open-folder-btn" title="Open Folder..." aria-label="Open Folder">
+              <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path fill-rule="evenodd" clip-rule="evenodd" d="M1.5 2h4.29l.85.85.36.15h7.5l.5.5V6h-1V4H6.59l-.85-.85L5.38 3H2v9.5l1.55-5.14.48-.36H15l.47.66-1.8 6-.48.34H1.5l-.5-.5v-11l.5-.5zm1.16 11h10.17l1.5-5H4.16l-1.5 5z"/></svg>
+            </button>
+            <button type="button" class="ide-icon-act" id="ide-export-btn" title="Download Project (.zip)" aria-label="Download ZIP">
+              <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v8m0 0-3-3m3 3 3-3M2.5 11.5v1.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-1.5"/></svg>
+            </button>
           </div>
         </div>
         <form class="ide-newfile-form" id="ide-newfile-form" hidden autocomplete="off">

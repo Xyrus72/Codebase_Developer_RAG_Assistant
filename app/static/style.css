@@ -275,7 +275,11 @@ td.best { color: var(--accent); font-weight: 700; }
 .ide-pane-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 7px 10px; font-size: 11.5px; font-weight: 700; letter-spacing: .6px; color: var(--muted); border-bottom: 1px solid #262626; }
 .ide-pane-title { display: inline-flex; align-items: center; gap: 6px; }
 .ide-count { background: #2a2a2a; color: #bbb; border-radius: 999px; font-size: 11px; padding: 1px 7px; font-weight: 600; }
-.ide-exp-btns { display: inline-flex; align-items: center; gap: 4px; }
+.ide-exp-btns { display: inline-flex; align-items: center; gap: 2px; }
+.ide-icon-act { width: 24px; height: 24px; border: 0; border-radius: 5px; background: transparent; color: #b4bcc8; display: grid; place-items: center; padding: 0; transition: background .12s ease, color .12s ease; }
+.ide-icon-act:hover { background: rgba(255, 255, 255, 0.1); color: #ffffff; }
+:root[data-theme="light"] .ide-icon-act { color: #475569; }
+:root[data-theme="light"] .ide-icon-act:hover { background: #e2e8f0; color: #0f172a; }
 .ide-mini-btn { background: #262626; border: 1px solid #363636; color: #cfcfcf; border-radius: 6px; padding: 2px 7px; font-size: 11px; font-weight: 600; letter-spacing: 0; }
 .ide-mini-btn:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
 .ide-mini-btn.danger:hover { background: rgba(248, 113, 113, 0.2); border-color: var(--danger); color: var(--danger); }
