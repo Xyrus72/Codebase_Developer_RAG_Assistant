@@ -85,6 +85,40 @@ def redact_secrets(text: str) -> Tuple[str, int]:
     return text, count
 
 
+def redact_secrets_reversible(text: str) -> Tuple[str, dict]:
+    """Redact secrets with unique indexed placeholders so untouched tokens can be restored after local AI editing."""
+    mapping: dict = {}
+    idx = 0
+
+    def _sub(kind: str):
+        def repl(m: re.Match) -> str:
+            nonlocal idx
+            idx += 1
+            if kind == "assigned_secret":
+                token = f"[REDACTED_SECRET_{idx}]"
+                mapping[token] = m.group(3)
+                return f"{m.group(1)}={m.group(2)}{token}{m.group(2)}"
+            token = f"[REDACTED_{kind.upper()}_{idx}]" + "\n" * m.group(0).count("\n")
+            mapping[token.strip()] = m.group(0)
+            return token
+
+        return repl
+
+    for kind, pattern in SECRET_PATTERNS:
+        text = pattern.sub(_sub(kind), text)
+    return text, mapping
+
+
+def restore_redacted_secrets(text: str, mapping: dict) -> str:
+    """Restore original secret literals for any indexed redaction tokens preserved by the editor."""
+    if not mapping:
+        return text
+    for token, original in mapping.items():
+        if token in text:
+            text = text.replace(token, original)
+    return text
+
+
 def looks_like_injection(text: str) -> bool:
     """Return True if text looks like an attempt to give fake instructions to the LLM.
 

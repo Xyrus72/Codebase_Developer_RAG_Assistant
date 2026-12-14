@@ -127,17 +127,23 @@ def search(idx: RepoIndex, query: str, mode: str = "hybrid_rerank", k: int = 8,
     if len(allowed) == 0:
         return []
     if mode == "vector":
-        ranked = vector_ranking(idx, query, allowed, k)
+        try:
+            ranked = vector_ranking(idx, query, allowed, k)
+        except Exception:
+            ranked = bm25_ranking(idx, query, allowed, k)
     elif mode == "bm25":
         ranked = bm25_ranking(idx, query, allowed, k)
     else:
-        qv = embed([query])
-        lists = [vector_ranking(idx, query, allowed, CANDIDATES, qv=qv), bm25_ranking(idx, query, allowed, CANDIDATES)]
-        primary_allowed = np.array([i for i in allowed.tolist() if not is_secondary_path(idx.chunks[i].path)], dtype=int)
-        if 0 < len(primary_allowed) < len(allowed):
-            lists.append(vector_ranking(idx, query, primary_allowed, CANDIDATES, qv=qv))
-            lists.append(bm25_ranking(idx, query, primary_allowed, CANDIDATES))
-        fused = rrf(lists)
+        try:
+            qv = embed([query])
+            lists = [vector_ranking(idx, query, allowed, CANDIDATES, qv=qv), bm25_ranking(idx, query, allowed, CANDIDATES)]
+            primary_allowed = np.array([i for i in allowed.tolist() if not is_secondary_path(idx.chunks[i].path)], dtype=int)
+            if 0 < len(primary_allowed) < len(allowed):
+                lists.append(vector_ranking(idx, query, primary_allowed, CANDIDATES, qv=qv))
+                lists.append(bm25_ranking(idx, query, primary_allowed, CANDIDATES))
+            fused = rrf(lists)
+        except Exception:
+            fused = bm25_ranking(idx, query, allowed, CANDIDATES)
         ranked = rerank(idx, query, fused[:18], k) if mode == "hybrid_rerank" else fused[:k]
     return [Hit(idx.chunks[i], s, r) for r, (i, s) in enumerate(ranked, 1)]
 

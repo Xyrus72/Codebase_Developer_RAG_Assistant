@@ -179,8 +179,117 @@ def test_syntax_verifier_catches_errors_and_passes_valid_code():
 
 
 def test_multi_file_edit_intent_detection():
-    from app.nlp import is_multi_file_edit_query
+    from app.nlp import is_code_edit_query, is_multi_file_edit_query
 
     assert is_multi_file_edit_query("Add rate limiting across all routes")
     assert is_multi_file_edit_query("Update auth.py and server.py", files=["auth.py", "server.py"])
     assert not is_multi_file_edit_query("Fix error handling in loans.py", files=["loans.py"])
+    assert is_code_edit_query("update my code", files=[], symbols=[])
+    assert is_code_edit_query("make a calculator from it", files=[], symbols=[])
+    assert not is_code_edit_query("summarize my codebase", files=[], symbols=[])
+
+
+def test_partial_symbol_splice_preserves_rest_of_file():
+    from app.generate import try_splice_partial_code
+
+    orig = (
+        "import math\n\n"
+        "def add(a, b):\n"
+        "    return a + b\n\n"
+        "def divide(a, b):\n"
+        "    return a / b\n\n"
+        "def multiply(a, b):\n"
+        "    return a * b\n"
+    )
+    partial = "def divide(a, b):\n    if b == 0:\n        raise ValueError('zero')\n    return a / b\n"
+    spliced = try_splice_partial_code("calc.py", orig, partial)
+    assert spliced is not None
+    assert "import math" in spliced
+    assert "def add(a, b):" in spliced
+    assert "def multiply(a, b):" in spliced
+    assert "raise ValueError('zero')" in spliced
+
+
+def test_clarification_detection_and_reversible_redaction():
+    from app.generate import _parse_clarify_output, build_specific_file_clarification, order_files_architecturally, plan_sequential_update
+
+    src = "def login(user, pw):\n    return True\n"
+    chunks = chunk_file("demo", "auth.py", src)
+    c1 = build_specific_file_clarification("auth.py", chunks)
+    assert c1["needs_clarification"] is True and "login" in c1["question"] and len(c1["options"]) == 4
+
+    ordered = order_files_architecturally(["README.md", "frontend/src/App.jsx", "backend/src/routes/tasks.js", "backend/src/db.js"])
+    assert ordered == ["backend/src/db.js", "backend/src/routes/tasks.js", "frontend/src/App.jsx", "README.md"]
+
+    multi_chunks = chunks + chunk_file("demo", "backend/src/db.js", "def connect(): pass\n")
+    seq = plan_sequential_update("demo", multi_chunks, "can u update my codebase", [], [], active_file="README.md", allow_clarify=True)
+    assert seq["needs_clarification"] is True and seq["ordered_files"][0] == "backend/src/db.js"
+
+    c2 = _parse_clarify_output("CLARIFY:\nShould the calculator be CLI or GUI?\nOPTIONS:\n- CLI calculator\n- Tkinter GUI", "app.py")
+    assert c2 is not None and c2["needs_clarification"] is True and "CLI calculator" in c2["options"]
+
+    secret_src = 'API_KEY = "supersecret999"\nx = 1\n'
+    red, mp = security.redact_secrets_reversible(secret_src)
+    assert "supersecret999" not in red
+    restored = security.restore_redacted_secrets(red + "y = 2\n", mp)
+    assert 'API_KEY="supersecret999"' in restored and "y = 2" in restored
+
+
+def test_parse_edit_plan_clarify_and_multi_file_targets():
+    from app.generate import _parse_edit_plan
+
+    paths = ["README.md", "backend/src/routes/tasks.js", "frontend/src/TaskDrawer.jsx"]
+    p1 = _parse_edit_plan(
+        "DECISION: CLARIFY\nQUESTION: What feature or area of the Task Management Platform should I update?\n"
+        "OPTIONS:\n- Add due-date validation in tasks API and UI\n- Improve real-time chat error handling",
+        paths,
+        allow_clarify=True,
+    )
+    assert p1["needs_clarification"] is True
+    assert "Task Management" in p1["question"]
+    assert len(p1["options"]) == 2
+
+    p2 = _parse_edit_plan(
+        "DECISION: EDIT\nTARGETS:\n- tasks.js :: Validate due dates\n- frontend/src/TaskDrawer.jsx :: Show overdue badge\n- backend/src/utils/dates.js :: Create date helper",
+        paths,
+        allow_clarify=True,
+    )
+    assert p2["needs_clarification"] is False
+    assert [(t["path"], t["is_new"]) for t in p2["targets"]] == [
+        ("backend/src/routes/tasks.js", False),
+        ("frontend/src/TaskDrawer.jsx", False),
+        ("backend/src/utils/dates.js", True),
+    ]
+
+
+def test_assignment_splice_preserves_full_file_and_unclosed_fence_parses():
+    from app.generate import _parse_ai_edit_output, try_splice_partial_code
+
+    orig = "import os\n\nSUBSET = 50000\nEPOCHS = 10\n" + "".join(f"def fn_{i}():\n    return {i}\n" for i in range(40))
+    spliced = try_splice_partial_code("app.py", orig, "SUBSET = 5000\n")
+    assert spliced is not None
+    assert "SUBSET = 5000\n" in spliced
+    assert "EPOCHS = 10\n" in spliced
+    assert "def fn_39():" in spliced
+    assert len(spliced.splitlines()) == len(orig.splitlines())
+
+    summary, code = _parse_ai_edit_output("SUMMARY:\n- Updated SUBSET\n\nCODE:\n```python\nSUBSET = 5000\n", "SUBSET = 50000")
+    assert "Updated SUBSET" in summary and code.strip() == "SUBSET = 5000"
+
+
+def test_search_replace_patch_changes_only_target_lines():
+    from app.generate import _apply_search_replace_blocks, _parse_search_replace_blocks
+
+    orig = "line1 = 1\nhistory = model.fit(\n    [enc_x[:70000], dec_x[:70000]],\n    dec_y[:70000],\n)\nline_end = 99\n"
+    raw = (
+        "SUMMARY:\n- Changed training subset slice from 70000 to 9000.\n\n"
+        "EDITS:\n<<<SEARCH\n    [enc_x[:70000], dec_x[:70000]],\n    dec_y[:70000],\n===\n"
+        "    [enc_x[:9000], dec_x[:9000]],\n    dec_y[:9000],\n>>>REPLACE\n"
+    )
+    summary, blocks = _parse_search_replace_blocks(raw)
+    assert "9000" in summary and len(blocks) == 1
+    patched, applied = _apply_search_replace_blocks(orig, blocks)
+    assert applied == 1
+    assert "enc_x[:9000]" in patched and "dec_y[:9000]" in patched
+    assert "line1 = 1" in patched and "line_end = 99" in patched
+    assert len(patched.splitlines()) == len(orig.splitlines())

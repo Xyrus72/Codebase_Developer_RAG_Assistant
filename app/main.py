@@ -39,6 +39,7 @@ from .generate import (
     line_range,
     llm_available,
     ollama_status,
+    plan_sequential_update,
     repo_overview,
     route_query,
     set_active_model,
@@ -49,17 +50,26 @@ from .generate import (
     stream_improve_code,
     stream_repo_overview,
     stream_walkthrough,
+    try_splice_partial_code,
     walkthrough,
     wants_raw_lines,
 )
 from .index import RepoIndex, registry
 from .ingest import SKIP_DIRS, TEXT_EXTS_EXTRA, load_chunks, resolve_source
 from .retrieval import MODES, Filters, Hit, is_secondary_path, locate, search
-from .security import SENSITIVE_FILENAMES, is_inside, is_sensitive_file, redact_secrets, safe_repo_name
+from .security import (
+    SENSITIVE_FILENAMES,
+    is_inside,
+    is_sensitive_file,
+    redact_secrets,
+    redact_secrets_reversible,
+    restore_redacted_secrets,
+    safe_repo_name,
+)
 from .stt import start_native_recording, stop_native_recording, transcribe_bytes
-from .nlp import extract_entities
+from .nlp import extract_entities, is_multi_file_edit_query
 from .sysmon import get_system_stats
-from .verify import run_repo_tests
+from .verify import run_repo_tests, verify_syntax
 
 app = FastAPI(title="Xyrus")
 STATIC = PROJECT_ROOT / "app" / "static"
@@ -112,18 +122,42 @@ class SaveFileIn(BaseModel):
 class AiEditIn(BaseModel):
     path: str = Field(..., min_length=1, max_length=500)
     content: str = Field(..., max_length=300_000)
-    instruction: Optional[str] = Field(None, max_length=1500)
+    instruction: Optional[str] = Field(None, max_length=2500)
     action: str = Field("better_code", max_length=40)
     start_line: Optional[int] = Field(None, ge=1, le=200000)
     end_line: Optional[int] = Field(None, ge=1, le=200000)
+    allow_clarify: bool = False
+    history: list[HistoryMsg] = Field(default_factory=list, max_length=12)
 
 
 class MultiEditIn(BaseModel):
-    instruction: str = Field(..., min_length=2, max_length=1500)
+    instruction: str = Field(..., min_length=2, max_length=2500)
     action: str = Field("custom", max_length=40)
     paths: Optional[list[str]] = Field(None, max_length=6)
     active_file: Optional[str] = Field(None, max_length=500)
     max_files: int = Field(3, ge=1, le=5)
+    history: list[HistoryMsg] = Field(default_factory=list, max_length=12)
+
+
+class ChatEditIn(BaseModel):
+    instruction: str = Field(..., min_length=1, max_length=2500)
+    active_file: Optional[str] = Field(None, max_length=500)
+    active_content: Optional[str] = Field(None, max_length=300_000)
+    start_line: Optional[int] = Field(None, ge=1, le=200000)
+    end_line: Optional[int] = Field(None, ge=1, le=200000)
+    target_file: Optional[str] = Field(None, max_length=500)
+    queue: Optional[list[str]] = Field(None, max_length=60)
+    queue_index: int = Field(0, ge=0, le=59)
+    allow_clarify: bool = True
+    multi_file: bool = False
+    session_id: Optional[str] = Field(None, max_length=120)
+    history: list[HistoryMsg] = Field(default_factory=list, max_length=12)
+
+
+class SpliceIn(BaseModel):
+    path: str = Field(..., min_length=1, max_length=500)
+    content: str = Field(..., max_length=300_000)
+    snippet: str = Field(..., min_length=1, max_length=300_000)
 
 
 class BatchFileItem(BaseModel):
@@ -202,10 +236,14 @@ def _clean_rel(raw: str) -> str:
 @app.on_event("startup")
 def _warmup_models() -> None:
     def work():
-        # Load models now so the first question is not slow.
-        from .index import get_embedder, get_reranker
-        get_embedder()
-        get_reranker()
+        # Let uvicorn finish binding the HTTP port first so /api/status responds immediately.
+        time.sleep(1.5)
+        try:
+            from .index import get_embedder, get_reranker
+            get_embedder()
+            get_reranker()
+        except Exception:
+            pass
 
     threading.Thread(target=work, daemon=True).start()
 
@@ -406,6 +444,70 @@ def _file_lines(idx: RepoIndex, rel_path: str) -> Optional[list]:
     return clean.splitlines()
 
 
+@app.get("/api/repos/{name}/search")
+def search_repo_text(
+    name: str,
+    q: str = "",
+    case_sensitive: bool = False,
+    use_regex: bool = False,
+    limit: int = 120,
+):
+    """Fast Ctrl+F codebase-wide text/regex search across all indexed repository files."""
+    idx = _get(name)
+    query = (q or "").strip()
+    if not query:
+        return {"repo": idx.name, "query": "", "total_matches": 0, "files_matched": 0, "results": []}
+    limit = max(1, min(300, limit))
+    flags = 0 if case_sensitive else re.IGNORECASE
+    try:
+        pattern = re.compile(query if use_regex else re.escape(query), flags)
+    except re.error as exc:
+        raise HTTPException(400, f"Invalid regex pattern: {exc}")
+
+    primary_paths = sorted({c.path for c in idx.chunks if not is_secondary_path(c.path)}, key=str.lower)
+    secondary_paths = sorted({c.path for c in idx.chunks if is_secondary_path(c.path)}, key=str.lower)
+    ordered_paths = primary_paths + secondary_paths
+
+    results = []
+    total_matches = 0
+    for rel in ordered_paths:
+        if total_matches >= limit:
+            break
+        raw = _raw_file_text(idx, rel)
+        if not raw:
+            continue
+        file_matches = []
+        for ln_no, line in enumerate(raw.splitlines(), 1):
+            m = pattern.search(line)
+            if not m:
+                continue
+            file_matches.append({
+                "line": ln_no,
+                "col": m.start() + 1,
+                "text": line[:240],
+                "match_start": min(m.start(), 240),
+                "match_end": min(m.end(), 240),
+            })
+            total_matches += 1
+            if total_matches >= limit:
+                break
+        if file_matches:
+            results.append({
+                "path": rel,
+                "language": detect_language(rel),
+                "matches": file_matches,
+            })
+
+    return {
+        "repo": idx.name,
+        "query": query,
+        "total_matches": total_matches,
+        "files_matched": len(results),
+        "truncated": total_matches >= limit,
+        "results": results,
+    }
+
+
 @app.get("/api/repos/{name}/files")
 def repo_files(name: str):
     idx = _get(name)
@@ -543,9 +645,22 @@ def edit_repo_file_ai(name: str, body: AiEditIn):
         raise HTTPException(400, str(e))
     t0 = time.perf_counter()
     lang = next((c.language for c in idx.chunks if c.path == clean), detect_language(clean))
-    safe_content, _ = redact_secrets(body.content.replace("\r\n", "\n"))
+    norm_old = body.content.replace("\r\n", "\n")
+    safe_content, secret_map = redact_secrets_reversible(norm_old)
+    if not llm_available() and not body.allow_clarify:
+        raise HTTPException(503, "Local Ollama service (127.0.0.1:11434) is not running. Start Ollama to generate AI code updates.")
     q_hint = f"{clean} {(body.instruction or '').strip()} {body.action}".strip()
-    ctx_hits = search(idx, q_hint[:400], "hybrid", 4)
+    try:
+        ctx_hits = search(idx, q_hint[:400], "bm25", 3)
+    except Exception:
+        ctx_hits = []
+    same_file_hits = []
+    if len(norm_old.splitlines()) > 120:
+        try:
+            same_file_hits = search(idx, (body.instruction or body.action)[:300], "hybrid_rerank", 4, Filters(path_glob=clean))
+        except Exception:
+            same_file_hits = []
+    hist = [{"role": m.role, "content": m.content} for m in body.history]
     try:
         res = ai_edit_code(
             path=clean,
@@ -556,14 +671,20 @@ def edit_repo_file_ai(name: str, body: AiEditIn):
             start_line=body.start_line,
             end_line=body.end_line,
             context_hits=ctx_hits,
+            same_file_hits=same_file_hits,
+            allow_clarify=body.allow_clarify,
+            history=hist,
         )
     except ValueError as e:
         raise HTTPException(400, str(e))
     except Exception as e:
         raise HTTPException(502, f"AI code edit failed: {type(e).__name__}: {e}")
+    if not res.get("needs_clarification") and "new_content" in res:
+        res["new_content"] = restore_redacted_secrets(res["new_content"], secret_map)
+        res["old_content"] = norm_old
     latency = (time.perf_counter() - t0) * 1000
     feedback.log_query(idx.name, f"[IDE Edit:{body.action}] {clean}: {body.instruction or body.action}"[:500], "ide_edit", latency, len(ctx_hits), res["generator"])
-    return {**res, "latency_ms": round(latency, 1)}
+    return {**res, "mode": "single", "latency_ms": round(latency, 1)}
 
 
 @app.post("/api/repos/{name}/edit-multi")
@@ -571,8 +692,9 @@ def edit_repo_multi_ai(name: str, body: MultiEditIn):
     """Find the most relevant primary files and generate syntax-verified AI edits across them."""
     idx = _get(name)
     t0 = time.perf_counter()
-    repo_paths = {c.path for c in idx.chunks if not is_secondary_path(c.path)}
+    repo_paths = {c.path for c in idx.chunks if not is_secondary_path(c.path)} or {c.path for c in idx.chunks}
     repo_symbols = {c.symbol for c in idx.chunks if c.symbol_type in ("function", "method", "class")}
+    hist = [{"role": m.role, "content": m.content} for m in body.history]
 
     target_paths: list[str] = []
     if body.paths:
@@ -589,6 +711,8 @@ def edit_repo_multi_ai(name: str, body: MultiEditIn):
             if p in repo_paths and p not in target_paths:
                 target_paths.append(p)
         hits = search(idx, body.instruction, "hybrid_rerank", 12, Filters(code_only=True))
+        if not hits:
+            hits = search(idx, body.instruction, "hybrid_rerank", 12)
         for h in hits:
             p = h.chunk.path
             if p in repo_paths and p not in target_paths:
@@ -609,7 +733,7 @@ def edit_repo_multi_ai(name: str, body: MultiEditIn):
         if raw is None:
             continue
         norm_old = raw.replace("\r\n", "\n")
-        safe_old, _ = redact_secrets(norm_old)
+        safe_old, secret_map = redact_secrets_reversible(norm_old)
         lang = next((c.language for c in idx.chunks if c.path == rel), detect_language(rel))
         try:
             res = ai_edit_code(
@@ -619,14 +743,17 @@ def edit_repo_multi_ai(name: str, body: MultiEditIn):
                 instruction=body.instruction,
                 action=body.action,
                 context_hits=ctx_hits,
+                allow_clarify=False,
+                history=hist,
             )
-            if res["new_content"].replace("\r\n", "\n") != norm_old:
+            restored_new = restore_redacted_secrets(res["new_content"], secret_map)
+            if restored_new.replace("\r\n", "\n") != norm_old:
                 edits.append({
                     "path": rel,
                     "language": lang,
                     "summary": res["summary"],
                     "old_content": norm_old,
-                    "new_content": res["new_content"],
+                    "new_content": restored_new,
                     "verified": res.get("verified", True),
                     "verify_msg": res.get("verify_msg", ""),
                     "repair_attempts": res.get("repair_attempts", 0),
@@ -637,11 +764,163 @@ def edit_repo_multi_ai(name: str, body: MultiEditIn):
     latency = (time.perf_counter() - t0) * 1000
     feedback.log_query(idx.name, f"[Multi-Edit:{len(edits)} files] {body.instruction}"[:500], "ide_multi_edit", latency, len(edits), f"ollama:{OLLAMA_MODEL}")
     return {
+        "mode": "multi",
+        "needs_clarification": False,
         "repo": idx.name,
         "edits": edits,
         "considered_files": target_paths,
         "latency_ms": round(latency, 1),
         "generator": f"ollama:{OLLAMA_MODEL}",
+    }
+
+
+@app.post("/api/repos/{name}/edit-chat")
+def edit_repo_from_chat(name: str, body: ChatEditIn):
+    """Lightweight sequential file-by-file planner & executor: plans in <15ms and updates strictly 1 file per step."""
+    idx = _get(name)
+    t0 = time.perf_counter()
+    primary_paths = sorted({c.path for c in idx.chunks if not is_secondary_path(c.path)})
+    all_paths = primary_paths or sorted({c.path for c in idx.chunks})
+    if not all_paths:
+        raise HTTPException(400, "This repository has no indexed files to update.")
+
+    has_sel = body.start_line is not None and body.end_line is not None
+
+    # 1. Continuing an active sequential file queue (Step k of N) -> 0ms planning, edit queue[queue_index] directly!
+    if body.queue:
+        valid_q = [_clean_rel(p) for p in body.queue if p]
+        if not valid_q or body.queue_index >= len(valid_q):
+            raise HTTPException(400, "Sequential update queue is finished.")
+        queue = valid_q
+        q_idx = body.queue_index
+    else:
+        # 2. Instant (<15ms) lightweight sequential planning
+        repo_symbols = {c.symbol for c in idx.chunks if c.symbol_type in ("function", "method", "class")}
+        ner_files, _, _, line_rng, _ = extract_entities(body.instruction, set(all_paths), repo_symbols)
+        explicit = _explicit_file(idx, body.instruction)
+        if explicit and explicit not in ner_files:
+            ner_files.insert(0, explicit)
+        if body.target_file and body.target_file in all_paths and body.target_file not in ner_files:
+            ner_files = [body.target_file]
+
+        # First run <2ms clarification check BEFORE doing any embedding/search work!
+        pre_plan = plan_sequential_update(
+            repo_name=idx.name,
+            chunks=idx.chunks,
+            instruction=body.instruction,
+            explicit_files=ner_files,
+            ranked_hit_files=[],
+            active_file=body.active_file,
+            has_selection=has_sel,
+            allow_clarify=body.allow_clarify,
+            whole_codebase_hint=body.multi_file,
+        )
+        if pre_plan.get("needs_clarification"):
+            plan = pre_plan
+        elif ner_files or body.multi_file:
+            plan = pre_plan
+        else:
+            code_paths = [p for p in all_paths if detect_language(p) not in ("markdown", "text")]
+            ranked_hits: list[str] = []
+            try:
+                hits = search(idx, body.instruction[:300], "hybrid", 6, Filters(code_only=bool(code_paths)))
+                for h in hits:
+                    if h.chunk.path in all_paths and h.chunk.path not in ranked_hits:
+                        ranked_hits.append(h.chunk.path)
+            except Exception:
+                pass
+            plan = plan_sequential_update(
+                repo_name=idx.name,
+                chunks=idx.chunks,
+                instruction=body.instruction,
+                explicit_files=ner_files,
+                ranked_hit_files=ranked_hits,
+                active_file=body.active_file,
+                has_selection=has_sel,
+                allow_clarify=body.allow_clarify,
+                whole_codebase_hint=body.multi_file,
+            )
+        if plan.get("needs_clarification"):
+            latency = (time.perf_counter() - t0) * 1000
+            feedback.log_query(idx.name, f"[Fast Clarify] {body.instruction}"[:500], "ide_clarify", latency, 0, plan.get("generator", "fast_planner"))
+            return {
+                "mode": "clarify",
+                "needs_clarification": True,
+                "clarify_kind": plan.get("clarify_kind", "sequential_setup"),
+                "path": plan.get("path"),
+                "question": plan["question"],
+                "options": plan.get("options", []),
+                "ordered_files": plan.get("ordered_files", []),
+                "latency_ms": round(latency, 1),
+                "generator": plan.get("generator", "fast_planner"),
+            }
+        queue = plan.get("queue") or [all_paths[0]]
+        q_idx = 0
+        if not has_sel and line_rng and len(queue) == 1:
+            body.start_line, body.end_line = line_rng
+            has_sel = True
+
+    chosen_path = _clean_rel(queue[q_idx])
+    if is_sensitive_file(Path(chosen_path)):
+        raise HTTPException(400, "Sensitive credential/key files cannot be edited.")
+
+    is_new = chosen_path not in all_paths
+    if body.session_id and not is_new:
+        _remember_file(body.session_id, idx.name, chosen_path)
+
+    if is_new:
+        raw_content = ""
+    else:
+        use_live_buf = (chosen_path == body.active_file) and (body.active_content is not None)
+        raw_content = body.active_content if use_live_buf else _raw_file_text(idx, chosen_path)
+        if raw_content is None:
+            raw_content = ""
+
+    sel_s = body.start_line if (has_sel and (chosen_path == body.active_file or len(queue) == 1)) else None
+    sel_e = body.end_line if (has_sel and (chosen_path == body.active_file or len(queue) == 1)) else None
+
+    res = edit_repo_file_ai(
+        name,
+        AiEditIn(
+            path=chosen_path,
+            content=raw_content,
+            instruction=body.instruction,
+            action="custom",
+            start_line=sel_s,
+            end_line=sel_e,
+            allow_clarify=False,
+            history=body.history,
+        ),
+    )
+    next_file = queue[q_idx + 1] if (q_idx + 1) < len(queue) else None
+    res["is_new_file"] = is_new
+    res["queue"] = queue
+    res["queue_index"] = q_idx
+    res["queue_total"] = len(queue)
+    res["next_file"] = next_file
+    res["latency_ms"] = round((time.perf_counter() - t0) * 1000, 1)
+    return res
+
+
+@app.post("/api/repos/{name}/splice-snippet")
+def splice_snippet_endpoint(name: str, body: SpliceIn):
+    """Smartly merge a chat code block into an existing file (splices matching functions/classes without wiping the rest of the file)."""
+    _get(name)
+    try:
+        clean = _clean_rel(body.path)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    norm_old = body.content.replace("\r\n", "\n")
+    norm_snip = body.snippet.replace("\r\n", "\n")
+    spliced = try_splice_partial_code(clean, norm_old, norm_snip)
+    merged = spliced if spliced is not None else (norm_snip + ("\n" if norm_old.endswith("\n") and not norm_snip.endswith("\n") else ""))
+    ok, msg = verify_syntax(clean, merged)
+    return {
+        "path": clean,
+        "new_content": merged,
+        "spliced_partial": spliced is not None,
+        "verified": ok,
+        "verify_msg": msg,
     }
 
 

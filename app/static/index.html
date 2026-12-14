@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Xyrus</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%2310a37f'/%3E%3Ctext x='16' y='22' font-size='19' font-family='Arial' font-weight='700' text-anchor='middle' fill='white'%3EX%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/static/style.css?v=47">
+  <link rel="stylesheet" href="/static/style.css?v=56">
 </head>
 <body>
 <div class="app" id="app">
@@ -74,6 +74,9 @@
           Studio
         </button>
       </div>
+      <button type="button" class="icon-btn" id="code-search-btn" title="Search across codebase (Ctrl+F)" aria-label="Search across codebase">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.35-4.35"/></svg>
+      </button>
       <button type="button" class="icon-btn" id="theme-btn" title="Switch to Light mode" aria-label="Toggle dark and light mode">
         <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
       </button>
@@ -152,6 +155,13 @@
             <span id="ide-ai-status-txt">Generating improved code…</span>
             <button type="button" class="ide-btn" id="ide-ai-cancel">Cancel</button>
           </div>
+        </div>
+
+        <!-- Live AI Updating Banner (shows exact file & progress while generating) -->
+        <div class="ide-live-banner" id="ide-live-banner" hidden>
+          <span class="spinner sm"></span>
+          <span class="ide-live-txt" id="ide-live-txt">AI is updating file…</span>
+          <button type="button" class="ide-btn danger" id="ide-live-stop">Stop</button>
         </div>
 
         <!-- Diff Preview Panel for AI Code Edits (replaces code view in-place & asks permission) -->
@@ -344,26 +354,37 @@
 
 <input type="file" id="folder-input" webkitdirectory directory multiple hidden>
 
-<!-- Git / path import dialog -->
+<!-- Folder / Git import dialog -->
 <div class="modal" id="git-modal" hidden>
   <form class="modal-card" id="import-form">
-    <h3>Import from a link or path</h3>
-    <label>Git URL or local folder path
-      <input id="import-src" placeholder="https://github.com/user/repo   or   C:\code\my-project" required>
-    </label>
-    <label>Name (optional)
-      <input id="import-name" placeholder="my-project">
-    </label>
-    <p class="hint">Local paths must be inside the allowed roots (the project folder and your home folder by default). To use any other folder, choose <b>Upload a folder</b> instead.</p>
+    <h3>Import or Open a Project</h3>
+    <p class="hint">Paste an <code>https://</code> Git repository URL or local folder path, or choose a folder from your computer.</p>
+    <input id="import-src" placeholder="https://github.com/owner/repo.git or local folder path" autocomplete="off" style="width:100%;box-sizing:border-box;margin:8px 0 10px;padding:9px 11px;border-radius:8px;border:1px solid var(--border);background:var(--bg-soft,#181b22);color:inherit;font-size:13.5px;">
     <div id="import-msg"></div>
     <div class="modal-actions">
       <button type="button" class="ghost" id="import-cancel">Cancel</button>
-      <button type="submit" class="primary" id="import-go">Import and index</button>
+      <button type="button" class="ghost" id="import-upload-folder">Choose Folder…</button>
+      <button type="submit" class="primary" id="import-submit">Import</button>
     </div>
   </form>
 </div>
 
+<!-- Ctrl+F Codebase Search Palette -->
+<div class="modal" id="search-modal" hidden>
+  <div class="modal-card search-modal-card" role="dialog" aria-label="Codebase Search">
+    <div class="cs-head">
+      <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.35-4.35"/></svg>
+      <input id="cs-input" placeholder="Search across entire codebase… (Esc to close)" autocomplete="off" spellcheck="false">
+      <button type="button" class="cs-opt" id="cs-case" title="Match Case (Aa)">Aa</button>
+      <button type="button" class="cs-opt" id="cs-regex" title="Use Regular Expression (.*)">.*</button>
+      <button type="button" class="ide-ai-close" id="cs-close" title="Close (Esc)">&times;</button>
+    </div>
+    <div class="cs-meta" id="cs-meta">Type to search across all files in the current project.</div>
+    <div class="cs-results" id="cs-results"></div>
+  </div>
+</div>
+
 <div class="toast" id="toast" hidden></div>
-<script src="/static/app.js?v=46"></script>
+<script src="/static/app.js?v=56"></script>
 </body>
 </html>

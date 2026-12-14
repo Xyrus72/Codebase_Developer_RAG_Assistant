@@ -63,7 +63,12 @@ _rec_frames: list[np.ndarray] = []
 def start_native_recording() -> dict:
     """Start recording 16kHz mono audio directly from the OS microphone (works inside VS Code Webviews)."""
     global _rec_stream, _rec_frames
-    import sounddevice as sd
+    try:
+        import sounddevice as sd
+    except Exception as exc:
+        raise RuntimeError(
+            f"Native microphone library unavailable ({exc}). On macOS run 'brew install portaudio' and grant Microphone access to VS Code."
+        ) from exc
 
     with _rec_lock:
         if _rec_stream is not None:
@@ -78,8 +83,14 @@ def start_native_recording() -> dict:
         def _cb(indata, frames, time_info, status):
             _rec_frames.append(indata[:, 0].copy())
 
-        _rec_stream = sd.InputStream(samplerate=16000, channels=1, dtype="float32", callback=_cb)
-        _rec_stream.start()
+        try:
+            _rec_stream = sd.InputStream(samplerate=16000, channels=1, dtype="float32", callback=_cb)
+            _rec_stream.start()
+        except Exception as exc:
+            _rec_stream = None
+            raise RuntimeError(
+                f"Could not access microphone ({exc}). Check OS Microphone permissions for VS Code / Terminal."
+            ) from exc
     return {"recording": True}
 
 

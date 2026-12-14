@@ -54,6 +54,11 @@ class Chunk:
         return f"File: {self.path} | {self.symbol_type} {self.symbol} | language: {self.language}"
 
     def embed_text(self) -> str:
+        """Full string sent to the embedding model (header + code).
+
+        Example:
+            "File: app/auth.py | function login | language: python\\ndef login(): ..."
+        """
         return f"{self.header()}\n{self.content}"
 
     def to_dict(self) -> dict:
@@ -61,6 +66,13 @@ class Chunk:
 
 
 def detect_language(path: str) -> str:
+    """Guess the programming language from a filename's extension.
+
+    Examples:
+        detect_language("app/main.py")   -> "python"
+        detect_language("Dockerfile")    -> "config"
+        detect_language("notes.unknown") -> "text"
+    """
     lower = path.lower()
     for ext, lang in LANGUAGE_BY_EXT.items():
         if lower.endswith(ext):
@@ -71,7 +83,14 @@ def detect_language(path: str) -> str:
 
 
 def _window(lines: List[str], start: int, end: int, size: int, overlap: int):
-    """Yield (s, e) 1-based inclusive windows over lines[start-1:end]."""
+    """Slide a fixed-size window over lines[start..end] (1-based inclusive) with overlap.
+
+    Why overlap? So a line of code right at a split boundary isn't cut off from its neighbors.
+
+    Example:
+        _window(lines, start=1, end=100, size=60, overlap=10)
+        yields: (1, 60), then (51, 100)
+    """
     s = start
     while s <= end:
         e = min(end, s + size - 1)
@@ -82,12 +101,24 @@ def _window(lines: List[str], start: int, end: int, size: int, overlap: int):
 
 
 class _Builder:
+    """Helper that collects Chunk objects for a single file and auto-splits huge functions.
+
+    Example:
+        b = _Builder("my_app", "app/main.py", "python", file_text)
+        b.add("login", "function", 10, 35)  # adds 1 chunk for lines 10..35
+    """
+
     def __init__(self, repo: str, path: str, language: str, text: str):
         self.repo, self.path, self.language = repo, path, language
         self.lines = text.splitlines()
         self.chunks: List[Chunk] = []
 
     def add(self, symbol: str, symbol_type: str, start: int, end: int, docstring: str = "", is_doc=False):
+        """Add one symbol (function/class/section). If it's longer than MAX_SYMBOL_LINES, split into parts.
+
+        Example:
+            300-line `big_fn` -> creates "big_fn (part 1)" and "big_fn (part 2)"
+        """
         end = max(start, min(end, len(self.lines)))
         if end - start + 1 > MAX_SYMBOL_LINES and not is_doc:
             parts = list(_window(self.lines, start, end, MAX_SYMBOL_LINES, FALLBACK_CHUNK_OVERLAP))
@@ -97,6 +128,12 @@ class _Builder:
             self._push(symbol, symbol_type, start, end, docstring, is_doc)
 
     def _push(self, symbol, symbol_type, start, end, docstring, is_doc):
+        """Slice lines[start-1:end], skip empty blocks, and append a new Chunk with a unique ID.
+
+        Example:
+            _push("login", "function", 10, 25, "", False)
+            -> appends Chunk(chunk_id="my_app:app/auth.py:10-25:0", ...)
+        """
         content = "\n".join(self.lines[start - 1:end]).strip("\n")
         if not content.strip():
             return
@@ -107,6 +144,14 @@ class _Builder:
 
 # ---------------------------------------------------------------- Python
 def _chunk_python(b: _Builder, text: str) -> bool:
+    """Parse Python with `ast.parse` (safe, never executes code) into functions, classes, methods, and module code.
+
+    Example:
+        A file with `class Auth:` + `def login(self):` + top-level imports produces:
+        1. Class summary chunk: "Auth" (signature + docstring + method list)
+        2. Method chunk:        "Auth.login"
+        3. Module chunk:        "auth.py" (imports & constants)
+    """
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
@@ -169,6 +214,13 @@ JS_START = re.compile(
 
 
 def _chunk_js(b: _Builder) -> bool:
+    """Split JavaScript/TypeScript files wherever a function, class, or arrow function starts.
+
+    Example:
+        Line 1-5: imports          -> "server.js" (module)
+        Line 6-20: async function start() -> "start" (function)
+        Line 21-40: const login = () =>   -> "login" (function)
+    """
     starts = []
     for i, line in enumerate(b.lines, 1):
         m = JS_START.match(line)
@@ -190,6 +242,12 @@ HEADING = re.compile(r"^(#{1,6})\s+(.*)")
 
 
 def _chunk_markdown(b: _Builder):
+    """Split Markdown docs by headings (`#`, `##`, ...), ignoring `#` inside ``` code blocks.
+
+    Example:
+        "# Setup" (lines 1-15) -> doc_section "Setup"
+        "## API"  (lines 16-40) -> doc_section "API"
+    """
     heads = []
     in_fence = False
     for i, line in enumerate(b.lines, 1):
@@ -210,12 +268,21 @@ def _chunk_markdown(b: _Builder):
 
 
 def _chunk_fallback(b: _Builder):
+    """Fallback for JSON, CSS, HTML, or broken syntax: slice into overlapping fixed-size line windows.
+
+    Example:
+        150-line style.css -> "style.css#L1-80", "style.css#L71-150"
+    """
     for s, e in _window(b.lines, 1, len(b.lines), FALLBACK_CHUNK_LINES, FALLBACK_CHUNK_OVERLAP):
         b._push(f"{b.path.rsplit('/', 1)[-1]}#L{s}-{e}", "block", s, e, "", b.language in DOC_LANGS)
 
 
 def chunk_file(repo: str, path: str, text: str, language: Optional[str] = None) -> List[Chunk]:
-    """Split one file into chunks using the best strategy for its language."""
+    """Main entry point: pick the best chunker for `path`'s language and return its list of Chunks.
+
+    Example:
+        chunk_file("my_app", "app/main.py", code_str) -> [Chunk(...), Chunk(...), ...]
+    """
     language = language or detect_language(path)
     b = _Builder(repo, path, language, text)
     if not b.lines:

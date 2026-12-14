@@ -459,10 +459,12 @@ function messageHtml(m, idx) {
       sources = `<p class="hint">No matching code was found. Try removing the filters in Search settings.</p>`;
     }
   }
-  const editBtn = !hideSrc && (m.intent === "code_edit" || m.intent === "improve") && m.targetFile
+  const editBtn = !hideSrc && !m.editCard && (m.intent === "code_edit" || m.intent === "improve") && m.targetFile
     ? `<button class="act ai-edit-jump" data-act="ai-edit" title="Open ${esc(m.targetFile)} in Studio AI Edit Tool">&#10024; Edit ${esc(m.targetFile)} in Studio</button>` : "";
+  const clarifyHtml = renderClarifyChipsHtml(m, idx);
+  const editCardHtml = renderChatEditCardHtml(m, idx);
   return `<div class="msg assistant" data-idx="${idx}"${uidAttr}><div class="avatar">X</div><div class="body">
-    ${warn}<div class="answer">${renderMarkdown(m.content)}</div>
+    ${warn}<div class="answer">${renderMarkdown(m.content)}</div>${clarifyHtml}${editCardHtml}
     <div class="actions"><button class="act" data-act="copy" title="Copy">${ICON.copy}</button><button class="act" data-act="speak" title="Listen to answer">${ICON.speak}</button>${feedbackBtns}${editBtn}${meta}</div>
     ${sources}</div></div>`;
 }
@@ -519,6 +521,40 @@ function showPending(text) {
 function hidePending() { if (pendingEl) { pendingEl.remove(); pendingEl = null; } }
 
 $("#thread").addEventListener("click", async (e) => {
+  const pickFileBtn = e.target.closest("[data-pick-file-midx]");
+  if (pickFileBtn) {
+    e.preventDefault();
+    const msgIdx = +pickFileBtn.dataset.pickFileMidx;
+    const sel = document.getElementById(`clarify-fsel-${msgIdx}`);
+    const chosenFile = sel ? sel.value : "";
+    if (chosenFile) {
+      chat._pendingEditClarify = null;
+      await sendStudioInlineEdit(`Update ${chosenFile}`, $("#repo").value, {
+        userBubbleText: `Focus on ${chosenFile}`,
+        targetFile: chosenFile,
+        allowClarify: true,
+      });
+    }
+    return;
+  }
+  const clarifyBtn = e.target.closest(".clarify-chip");
+  if (clarifyBtn) {
+    e.preventDefault();
+    const msgIdx = +clarifyBtn.dataset.midx;
+    const optVal = clarifyBtn.dataset.opt || "";
+    const m = chat.messages[msgIdx];
+    await handleClarifyChipClick(m, optVal);
+    return;
+  }
+  const ceBtn = e.target.closest("[data-ce-act]");
+  if (ceBtn) {
+    e.preventDefault();
+    const msgIdx = +ceBtn.dataset.midx;
+    const act = ceBtn.dataset.ceAct;
+    const m = chat.messages[msgIdx];
+    if (m && m.editCard) await handleChatEditCardAction(m, act);
+    return;
+  }
   const openBtn = e.target.closest(".cite-open-ide");
   if (openBtn) {
     e.preventDefault();
@@ -633,9 +669,11 @@ function filters() {
   return { language: null, symbol_type: null, path_glob: null };
 }
 
-const STUDIO_EDIT_INTENT_RE = /\b(?:improve|better\s+code|refactor|optimize|optimise|fix|edit|modify|update|change|rewrite|clean\s+up|harden|implement|insert|remove|replace|add)\b/i;
-const STUDIO_READONLY_Q_RE = /^\s*(?:what\s+(?:is|are|does|do)|how\s+(?:does|do|is|are)|why\s+(?:does|do|is|are)|where\s+(?:is|are)|explain|describe|summarize|summarise|tell\s+me|show\s+me|list|find)\b/i;
-const STUDIO_SCOPE_ONLY_RE = /\b(?:better|future|bigger|expanded)\s+scope\b|\bproject\s+roadmap\b|\bwhat\s+(?:new\s+)?features?\b/i;
+const STUDIO_EDIT_INTENT_RE = /\b(?:improve|imporve|improv|improvement|improve\s*ment|better\s+code|refactor|refacotr|optimize|optimise|fix|edit|eidit|modify|modfiy|update|upadte|udate|updt|change|chnage|cahge|chagne|chage|rewrite|clean\s+up|harden|implement|insert|remove|delete|replace|add|convert|transform)\b|\b(?:set|make|do)\s+(?:my\s+|the\s+|this\s+)?[A-Za-z_][A-Za-z0-9_.\-]*\s+(?:to|=)\s*\S+|\b(?:make|build|create|turn)\s+(?:a\s+|an\s+|this\s+|it\s+|my\s+|the\s+)*(?:into\s+|[A-Za-z0-9_\-\s]{2,40}\s+(?:from|in|inside|using)\s+(?:it|this|my\s+code|the\s+code|[A-Za-z0-9_./\\-]+\.[A-Za-z0-9]+))/i;
+const EDIT_FOLLOWUP_CORRECTION_RE = /^\s*(?:no\b|nope\b|not\b|actually\b|instead\b|do\s+|use\s+|set\s+|apply\s+|make\s+it\b|keep\s+|also\s+|i\s+(?:told|asked|said|meant|want)\b)/i;
+const DO_IT_FOR_ME_RE = /^\s*(?:please\s+|can\s+(?:u|you)\s+)?(?:do\s+(?:it|that|this)|apply\s+(?:it|that|this)|make\s+(?:that|this|the)\s+(?:change|update|edit)|update\s+it|change\s+it|fix\s+it)(?:\s+for\s+me)?\s*[.!?]*\s*$/i;
+const STUDIO_READONLY_Q_RE = /^\s*(?:what\s+(?:is|are|does|do)|how\s+(?:does|do|is|are)\s+(?:this|the|it|my)|why\s+(?:does|do|is|are)|where\s+(?:is|are)|explain\b|describe\b|summarize\b|summarise\b|walk\s*(?:me\s+)?through\b|give\s+me\s+(?:a\s+|an\s+|the\s+)?(?:summary|overview|explanation)|tell\s+me\s+(?:about|how|what)|show\s+me\s+(?:the\s+)?(?:lines?|code|summary|overview)|list\b|find\b)\b/i;
+const STUDIO_SCOPE_ONLY_RE = /\b(?:better|future|bigger|expanded)\s+scope\b|\bproject\s+roadmap\b|\bwhat\s+(?:new\s+|other\s+|future\s+)?features?\s+(?:can|could|should)\b/i;
 const STUDIO_MULTI_FILE_RE = /\b(?:across\s+(?:all|the|multiple|every)\s+(?:files?|routes?|endpoints?|modules?|components?|codebase|project|repo|api)|in\s+all\s+(?:files?|routes?|endpoints?|modules?|components?)|every\s+(?:file|route|endpoint|module|component)|multiple\s+files?|all\s+files|whole\s+(?:codebase|project|repo)|both\s+(?:frontend|backend|client|server)\s+and\s+(?:frontend|backend|client|server))\b/i;
 
 function isStudioInlineEditPrompt(q) {
@@ -644,7 +682,325 @@ function isStudioInlineEditPrompt(q) {
 }
 
 function isStudioMultiFilePrompt(q) {
-  return aiEditScope === "multi" || STUDIO_MULTI_FILE_RE.test(q || "");
+  return (currentUiMode() === "ide" && aiEditScope === "multi") || STUDIO_MULTI_FILE_RE.test(q || "");
+}
+
+function renderClarifyChipsHtml(m, idx) {
+  const hasOpts = Array.isArray(m.clarifyOptions) && m.clarifyOptions.length > 0;
+  const hasFiles = Array.isArray(m.orderedFiles) && m.orderedFiles.length > 1;
+  if (!hasOpts && !hasFiles) return "";
+  const buttons = hasOpts
+    ? `<div class="clarify-chips">${m.clarifyOptions
+        .map((opt) => `<button type="button" class="clarify-chip" data-midx="${idx}" data-opt="${esc(opt)}">${esc(opt)}</button>`)
+        .join("")}</div>`
+    : "";
+  const filePicker = hasFiles
+    ? `<div class="clarify-file-picker">
+        <span>Or jump to file:</span>
+        <select class="clarify-file-select" id="clarify-fsel-${idx}">
+          ${m.orderedFiles.map((f, i) => `<option value="${esc(f)}">${i + 1}. ${esc(f)}</option>`).join("")}
+        </select>
+        <button type="button" class="ce-btn" data-pick-file-midx="${idx}">Select File</button>
+      </div>`
+    : "";
+  return buttons + filePicker;
+}
+
+function renderChatEditCardHtml(m, idx) {
+  const c = m.editCard;
+  if (!c) return "";
+  const state = c.state || "pending";
+  let stateBadge = "";
+  if (state === "saved") stateBadge = `<span class="chat-edit-badge saved">&#10003; Saved &amp; Indexed</span>`;
+  else if (state === "applied") stateBadge = `<span class="chat-edit-badge ok">Applied in Editor</span>`;
+  else if (state === "declined") stateBadge = `<span class="chat-edit-badge declined">Skipped / Declined</span>`;
+  else if (state === "reverted") stateBadge = `<span class="chat-edit-badge declined">Reverted to Original</span>`;
+  else if (state === "clean") stateBadge = `<span class="chat-edit-badge ok">&#10003; Already Clean</span>`;
+
+  if (c.mode === "multi") {
+    const cnt = (c.edits || []).length;
+    let acts = "";
+    if (state === "pending") {
+      acts = `
+        <button type="button" class="ce-btn save" data-ce-act="save" data-midx="${idx}">&#10003; Allow &amp; Save All (${cnt})</button>
+        <button type="button" class="ce-btn" data-ce-act="review" data-midx="${idx}">Review Diff in Studio</button>
+        <button type="button" class="ce-btn decline" data-ce-act="decline" data-midx="${idx}">&#10005; Decline</button>`;
+    } else if (state === "saved") {
+      acts = `
+        <button type="button" class="ce-btn" data-ce-act="open" data-midx="${idx}">Open in Studio</button>
+        <button type="button" class="ce-btn revert" data-ce-act="revert" data-midx="${idx}">&#8634; Revert All</button>`;
+    } else {
+      acts = `<button type="button" class="ce-btn" data-ce-act="review" data-midx="${idx}">Re-open Diff Preview</button>`;
+    }
+    return `<div class="chat-edit-card">
+      <div class="chat-edit-head">
+        <span class="chat-edit-file">Multi-File Update (${cnt} file${cnt === 1 ? "" : "s"})</span>
+        ${stateBadge}
+      </div>
+      <div class="chat-edit-acts">${acts}</div>
+    </div>`;
+  }
+
+  const qTotal = c.queueTotal || 1;
+  const qIdx = c.queueIndex || 0;
+  const hasNext = Boolean(c.nextFile) && (qIdx + 1) < qTotal;
+  const shortNext = hasNext ? c.nextFile.split("/").pop() : "";
+  const stepPill = qTotal > 1 ? `<span class="seq-step-pill">File ${qIdx + 1} of ${qTotal}</span>` : "";
+  const verBadge = state === "clean"
+    ? ""
+    : `<span class="chat-edit-badge ${c.verified ? "ok" : "warn"}">${c.verified ? "&#10003; " : "&#9888; "}${esc(c.verifyMsg || (c.verified ? "Syntax verified" : "Check syntax"))}</span>`;
+
+  let acts = "";
+  if (state === "clean") {
+    acts = hasNext
+      ? `<button type="button" class="ce-btn save" data-ce-act="next" data-midx="${idx}">&#9654; Next File (${qIdx + 2}/${qTotal}: ${esc(shortNext)})</button>`
+      : `<button type="button" class="ce-btn" data-ce-act="open" data-midx="${idx}">Open ${esc(c.path)}</button>`;
+  } else if (state === "pending") {
+    if (hasNext) {
+      acts = `
+        <button type="button" class="ce-btn save" data-ce-act="save-next" data-midx="${idx}">&#10003; Save &amp; Next &rarr; (${qIdx + 2}/${qTotal}: ${esc(shortNext)})</button>
+        <button type="button" class="ce-btn" data-ce-act="save" data-midx="${idx}">Save &amp; Stop</button>
+        <button type="button" class="ce-btn" data-ce-act="next" data-midx="${idx}">Skip &rarr; Next</button>
+        <button type="button" class="ce-btn" data-ce-act="review" data-midx="${idx}">Review Diff</button>
+        <button type="button" class="ce-btn decline" data-ce-act="decline" data-midx="${idx}">&#10005; Stop</button>`;
+    } else {
+      acts = `
+        <button type="button" class="ce-btn save" data-ce-act="save" data-midx="${idx}">&#10003; Allow &amp; Save</button>
+        <button type="button" class="ce-btn" data-ce-act="apply" data-midx="${idx}">Apply to Editor</button>
+        <button type="button" class="ce-btn" data-ce-act="review" data-midx="${idx}">Review Diff</button>
+        <button type="button" class="ce-btn decline" data-ce-act="decline" data-midx="${idx}">&#10005; Decline</button>`;
+    }
+  } else if (state === "saved" || state === "applied") {
+    const nextBtn = (hasNext && !c.advancedNext)
+      ? `<button type="button" class="ce-btn save" data-ce-act="next" data-midx="${idx}">&#9654; Next File (${qIdx + 2}/${qTotal}: ${esc(shortNext)})</button>`
+      : "";
+    acts = `
+      ${nextBtn}
+      <button type="button" class="ce-btn" data-ce-act="open" data-midx="${idx}">Open ${esc(c.path)}</button>
+      <button type="button" class="ce-btn revert" data-ce-act="revert" data-midx="${idx}">&#8634; Revert</button>`;
+  } else {
+    const nextBtn = (hasNext && !c.advancedNext)
+      ? `<button type="button" class="ce-btn save" data-ce-act="next" data-midx="${idx}">&#9654; Next File (${qIdx + 2}/${qTotal}: ${esc(shortNext)})</button>`
+      : "";
+    acts = `${nextBtn}<button type="button" class="ce-btn" data-ce-act="review" data-midx="${idx}">Re-open Diff Preview</button>`;
+  }
+  const statsHtml = state === "clean"
+    ? ""
+    : `<span class="chat-edit-stat-add">+${c.added || 0}</span><span class="chat-edit-stat-del">-${c.removed || 0}</span>`;
+  return `<div class="chat-edit-card">
+    <div class="chat-edit-head">
+      ${stepPill}
+      <span class="chat-edit-file">${esc(c.path)}</span>
+      ${statsHtml}
+      ${verBadge}
+      ${stateBadge}
+    </div>
+    <div class="chat-edit-acts">${acts}</div>
+  </div>`;
+}
+
+function markMatchingChatCards(repo, path, newState) {
+  let changed = false;
+  for (const m of chat.messages) {
+    if (!m.editCard || m.editCard.repo !== repo) continue;
+    if (path === "*" && m.editCard.mode === "multi" && m.editCard.state === "pending") {
+      m.editCard.state = newState;
+      changed = true;
+    } else if (m.editCard.path === path && m.editCard.state === "pending") {
+      m.editCard.state = newState;
+      changed = true;
+    }
+  }
+  if (changed) {
+    saveChats();
+    renderThread();
+  }
+}
+
+async function handleChatEditCardAction(m, act) {
+  const c = m.editCard;
+  if (!c) return;
+  const repo = c.repo || $("#repo").value;
+  if (c.mode === "multi") {
+    if (act === "review") {
+      if (currentUiMode() !== "ide") setUiMode("ide", true, true);
+      if (ideState.repo !== repo || !ideState.files.length) await loadIdeFiles(repo, false);
+      c.state = "pending";
+      saveChats();
+      renderThread();
+      showMultiDiffPreview(repo, c.edits);
+    } else if (act === "save") {
+      try {
+        await api(`/api/repos/${encodeURIComponent(repo)}/files/batch-save`, {
+          method: "POST",
+          body: JSON.stringify({ files: c.edits.map((e) => ({ path: e.path, content: e.new_content })) }),
+        });
+        aiMultiOriginals.set(repo, c.edits.map((e) => ({ path: e.path, content: e.old_content })));
+        c.edits.forEach((e) => ideDrafts.delete(draftKey(repo, e.path)));
+        c.state = "saved";
+        if (pendingDiff && pendingDiff.mode === "multi") closeDiffPanel();
+        if (ideState.path && c.edits.some((e) => e.path === ideState.path)) await openIdeFile(ideState.path);
+        if (currentUiMode() === "ide") await loadIdeFiles(repo, false);
+        saveChats();
+        renderThread();
+        toast(`Saved & re-indexed ${c.edits.length} files!`, 2800);
+      } catch (err) {
+        toast("Save failed: " + err.message, 4000);
+      }
+    } else if (act === "decline") {
+      c.state = "declined";
+      if (pendingDiff && pendingDiff.mode === "multi") closeDiffPanel();
+      saveChats();
+      renderThread();
+      toast("Declined multi-file update.", 2000);
+    } else if (act === "revert") {
+      try {
+        await api(`/api/repos/${encodeURIComponent(repo)}/files/batch-save`, {
+          method: "POST",
+          body: JSON.stringify({ files: c.edits.map((e) => ({ path: e.path, content: e.old_content })) }),
+        });
+        aiMultiOriginals.delete(repo);
+        c.edits.forEach((e) => ideDrafts.delete(draftKey(repo, e.path)));
+        c.state = "reverted";
+        if (ideState.path && c.edits.some((e) => e.path === ideState.path)) await openIdeFile(ideState.path);
+        if (currentUiMode() === "ide") await loadIdeFiles(repo, false);
+        saveChats();
+        renderThread();
+        toast(`Reverted all ${c.edits.length} files to original.`, 2500);
+      } catch (err) {
+        toast("Revert failed: " + err.message, 4000);
+      }
+    } else if (act === "open" && c.edits && c.edits.length) {
+      if (currentUiMode() !== "ide") setUiMode("ide", true, true);
+      if (ideState.repo !== repo || !ideState.files.length) await loadIdeFiles(repo, false);
+      await openIdeFile(c.edits[0].path);
+    }
+    return;
+  }
+
+  // Single-file card actions
+  if (act === "review") {
+    if (currentUiMode() !== "ide") setUiMode("ide", true, true);
+    if (ideState.repo !== repo || !ideState.files.length) await loadIdeFiles(repo, false);
+    await openIdeFile(c.path);
+    c.state = "pending";
+    saveChats();
+    renderThread();
+    showDiffPreview(repo, c.path, c.oldContent, c.newContent, c.summary || "", {
+      verified: c.verified,
+      verifyMsg: c.verifyMsg,
+      repairAttempts: c.repairAttempts,
+    });
+  } else if (act === "apply") {
+    if (currentUiMode() !== "ide") setUiMode("ide", true, true);
+    if (ideState.repo !== repo || !ideState.files.length) await loadIdeFiles(repo, false);
+    await openIdeFile(c.path);
+    const key = draftKey(repo, c.path);
+    if (!aiOriginals.has(key)) aiOriginals.set(key, { content: c.oldContent, wasSaved: false });
+    syncEditorBuffer(c.newContent, true);
+    if (pendingDiff && pendingDiff.path === c.path) closeDiffPanel();
+    c.state = "applied";
+    saveChats();
+    renderThread();
+    syncIdeSelectionUI();
+    toast(`Applied to ${c.path} in editor — press Ctrl+S to save.`, 2600);
+  } else if (act === "save" || act === "save-next") {
+    try {
+      await api(`/api/repos/${encodeURIComponent(repo)}/file`, {
+        method: "PUT",
+        body: JSON.stringify({ path: c.path, content: c.newContent }),
+      });
+      const key = draftKey(repo, c.path);
+      aiOriginals.set(key, { content: c.oldContent, wasSaved: true });
+      ideDrafts.delete(key);
+      if (pendingDiff && pendingDiff.path === c.path) closeDiffPanel();
+      if (currentUiMode() === "ide") {
+        await loadIdeFiles(repo, false);
+        await openIdeFile(c.path);
+      }
+      c.state = "saved";
+      if (act === "save-next" && Array.isArray(c.queue) && (c.queueIndex + 1) < c.queue.length) {
+        c.advancedNext = true;
+        saveChats();
+        renderThread();
+        syncIdeSelectionUI();
+        toast(`Saved ${c.path} — moving to file ${c.queueIndex + 2} of ${c.queue.length}…`, 2200);
+        await advanceSequentialQueue(c);
+        return;
+      }
+      saveChats();
+      renderThread();
+      syncIdeSelectionUI();
+      toast(`Saved & indexed ${c.path}!`, 2500);
+    } catch (err) {
+      toast("Save failed: " + err.message, 4000);
+    }
+  } else if (act === "next") {
+    if (pendingDiff && pendingDiff.path === c.path) closeDiffPanel();
+    if (c.state === "pending") c.state = "declined";
+    c.advancedNext = true;
+    saveChats();
+    renderThread();
+    await advanceSequentialQueue(c);
+  } else if (act === "decline") {
+    c.state = "declined";
+    if (pendingDiff && pendingDiff.path === c.path) closeDiffPanel();
+    saveChats();
+    renderThread();
+    toast(`Declined update to ${c.path}.`, 2000);
+  } else if (act === "revert") {
+    try {
+      await api(`/api/repos/${encodeURIComponent(repo)}/file`, {
+        method: "PUT",
+        body: JSON.stringify({ path: c.path, content: c.oldContent }),
+      });
+      const key = draftKey(repo, c.path);
+      aiOriginals.delete(key);
+      ideDrafts.delete(key);
+      if (currentUiMode() === "ide" && ideState.path === c.path) await openIdeFile(c.path);
+      c.state = "reverted";
+      saveChats();
+      renderThread();
+      syncIdeSelectionUI();
+      toast(`Reverted ${c.path} to original & saved.`, 2400);
+    } catch (err) {
+      toast("Revert failed: " + err.message, 4000);
+    }
+  } else if (act === "open") {
+    if (currentUiMode() !== "ide") setUiMode("ide", true, true);
+    if (ideState.repo !== repo || !ideState.files.length) await loadIdeFiles(repo, false);
+    await openIdeFile(c.path);
+  }
+}
+
+async function advanceSequentialQueue(card) {
+  if (!card || !Array.isArray(card.queue) || (card.queueIndex + 1) >= card.queue.length) return;
+  const nextIdx = card.queueIndex + 1;
+  const nextPath = card.queue[nextIdx];
+  await sendStudioInlineEdit(card.instruction || `Update ${nextPath}`, card.repo, {
+    userBubbleText: `Next file (${nextIdx + 1}/${card.queue.length}): ${nextPath}`,
+    queue: card.queue,
+    queueIndex: nextIdx,
+    allowClarify: false,
+  });
+}
+
+async function handleClarifyChipClick(clarifyMsg, optionText) {
+  if (isChatStreaming(chat) || uploadBusy || !optionText) return;
+  const repo = $("#repo").value;
+  if (!repo) return;
+  const pend = (clarifyMsg && clarifyMsg.clarifyMeta) || chat._pendingEditClarify || null;
+  chat._pendingEditClarify = null;
+
+  const targetFile = pend && pend.targetFile ? pend.targetFile : null;
+  const combined = pend && pend.originalInstruction
+    ? `${pend.originalInstruction}\nSelected update: ${optionText}`
+    : optionText;
+  await sendStudioInlineEdit(combined, repo, {
+    userBubbleText: optionText,
+    targetFile,
+    allowClarify: false,
+  });
 }
 
 const RUN_CODE_INTENT_RE = /^\s*(?:please\s+)?(?:can\s+you\s+|could\s+you\s+)?(?:run|execute|start|launch)\s+(?:this|the|my)?\s*(?:code|file|script|program|project|app|server|[A-Za-z0-9_./\\-]+\.(?:py|js|mjs|ts|ps1|sh))\b/i;
@@ -687,8 +1043,51 @@ async function send(q, opts = {}) {
     return;
   }
 
-  // In Studio mode, edit/improve requests apply directly as an inline diff on the actual code lines!
-  if (!voiceMode && currentUiMode() === "ide" && isStudioInlineEditPrompt(q) && (isStudioMultiFilePrompt(q) || (ideState.repo === repo && ideState.path))) {
+  // 1. If user is replying to an active AI edit clarification question, continue the edit conversation naturally!
+  if (!voiceMode && chat._pendingEditClarify && !STUDIO_READONLY_Q_RE.test(q)) {
+    const pend = chat._pendingEditClarify;
+    chat._pendingEditClarify = null;
+    const wordCount = q.trim().split(/\s+/).filter(Boolean).length;
+    const combined = `${pend.originalInstruction}\nDeveloper reply: ${q}`;
+    // Allow 1 follow-up clarification only if the reply is still a 1-2 word topic hint; execute immediately on concrete replies!
+    await sendStudioInlineEdit(combined, repo, {
+      userBubbleText: q,
+      allowClarify: wordCount < 3,
+    });
+    return;
+  }
+  chat._pendingEditClarify = null;
+
+  // 2. Follow-up correction or "do it for me" right after an AI code update or code suggestion!
+  if (!voiceMode && !STUDIO_READONLY_Q_RE.test(q)) {
+    const lastAsst = [...chat.messages].reverse().find((m) => m.role === "assistant");
+    const lastUser = [...chat.messages].reverse().find((m) => m.role === "user");
+    if (lastAsst && lastAsst.editCard && lastAsst.editCard.path && EDIT_FOLLOWUP_CORRECTION_RE.test(q)) {
+      const prevGoal = lastAsst.editCard.instruction || lastAsst.question || "";
+      const combined = prevGoal ? `${prevGoal}\nCorrection from developer: ${q}` : q;
+      await sendStudioInlineEdit(combined, repo, {
+        userBubbleText: q,
+        targetFile: lastAsst.editCard.path,
+        allowClarify: false,
+      });
+      return;
+    }
+    if (DO_IT_FOR_ME_RE.test(q) && lastAsst) {
+      const prevGoal = (lastAsst.editCard && lastAsst.editCard.instruction) || lastAsst.question || (lastUser && lastUser.content) || "";
+      const prevFile = (lastAsst.editCard && lastAsst.editCard.path) || lastAsst.targetFile || (lastAsst.citations && lastAsst.citations[0] && lastAsst.citations[0].path) || (ideState.repo === repo ? ideState.path : null);
+      if (prevGoal) {
+        await sendStudioInlineEdit(prevGoal, repo, {
+          userBubbleText: q,
+          targetFile: prevFile || null,
+          allowClarify: false,
+        });
+        return;
+      }
+    }
+  }
+
+  // 3. Unified Smart Code Update in BOTH Chat mode AND Studio mode (with interactive clarification & live diff preview)!
+  if (!voiceMode && isStudioInlineEditPrompt(q)) {
     await sendStudioInlineEdit(q, repo);
     return;
   }
@@ -893,21 +1292,60 @@ async function send(q, opts = {}) {
       renderThread();
       scrollDown(false);
     }
+    setLiveEditVisual(repo, "", "", null);
     renderSidebar();
     syncComposer();
   }
 }
 
-async function sendStudioInlineEdit(q, repo) {
+function setLiveEditVisual(repo, filePath, labelText, ctrl) {
+  ideState.aiEditingPath = filePath || "";
+  const banner = $("#ide-live-banner");
+  const txt = $("#ide-live-txt");
+  const stopBtn = $("#ide-live-stop");
+  if (banner && txt) {
+    if (labelText) {
+      txt.innerHTML = labelText;
+      banner.hidden = false;
+      if (stopBtn) {
+        stopBtn.onclick = () => { if (ctrl) ctrl.abort(); };
+      }
+    } else {
+      banner.hidden = true;
+    }
+  }
+  if (ideState.repo === repo) {
+    renderIdeTree();
+    if (filePath) {
+      const el = $("#ide-tree")?.querySelector(`.tree-file[data-path="${CSS.escape(filePath)}"]`);
+      if (el) el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+  }
+}
+
+async function sendStudioInlineEdit(q, repo, editOpts = {}) {
   const target = chat;
   target.repo = repo;
   ensureSaved(target);
-  target.messages.push({ role: "user", content: q });
-  if (target.title === "New chat") target.title = q.length > 46 ? q.slice(0, 46) + "…" : q;
+  const history = target.messages
+    .filter((m) => (m.role === "user" || m.role === "assistant") && !m.error && !m.attachment && m.content)
+    .slice(-8)
+    .map((m) => ({ role: m.role, content: String(m.content).slice(0, 600) }));
 
-  const isMulti = isStudioMultiFilePrompt(q) && !(ideState.selStart != null && ideState.selEnd != null);
-  const hasSel = !isMulti && ideState.selStart != null && ideState.selEnd != null;
-  const scopeTxt = isMulti ? `multiple files in ${repo}` : (hasSel ? `${ideState.path} (L${ideState.selStart}-L${ideState.selEnd})` : ideState.path);
+  const displayMsg = editOpts.userBubbleText || q;
+  target.messages.push({ role: "user", content: displayMsg });
+  if (target.title === "New chat") target.title = displayMsg.length > 46 ? displayMsg.slice(0, 46) + "…" : displayMsg;
+
+  const hasActiveFile = ideState.repo === repo && Boolean(ideState.path);
+  const isMulti = Boolean(editOpts.multiFile) || (isStudioMultiFilePrompt(q) && !(hasActiveFile && ideState.selStart != null && ideState.selEnd != null));
+  const hasSel = !isMulti && !editOpts.queue && hasActiveFile && ideState.selStart != null && ideState.selEnd != null;
+  const allowClarify = editOpts.allowClarify !== undefined ? Boolean(editOpts.allowClarify) : true;
+  const qArr = Array.isArray(editOpts.queue) ? editOpts.queue : null;
+  const qIdx = typeof editOpts.queueIndex === "number" ? editOpts.queueIndex : 0;
+  const targetHint = (qArr && qArr[qIdx]) || editOpts.targetFile || (hasActiveFile ? ideState.path : repo);
+  const stageLabel = qArr
+    ? `Updating file ${qIdx + 1} of ${qArr.length}: ${qArr[qIdx]}…`
+    : `Preparing syntax-verified update for ${hasSel ? `${ideState.path} (L${ideState.selStart}-L${ideState.selEnd})` : targetHint}…`;
   const uid = "m_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const assistantMsg = {
     _uid: uid,
@@ -917,10 +1355,10 @@ async function sendStudioInlineEdit(q, repo) {
     warnings: [],
     hideSources: true,
     streaming: true,
-    stage: isMulti ? `Analyzing & verifying multi-file edits…` : `Preparing syntax-verified diff for ${scopeTxt}…`,
+    stage: stageLabel,
     question: q,
     repo,
-    mode: isMulti ? "ide_multi_edit" : "ide_edit",
+    mode: "ide_edit",
     meta: null,
   };
   target.messages.push(assistantMsg);
@@ -934,74 +1372,141 @@ async function sendStudioInlineEdit(q, repo) {
   renderSidebar();
   scrollDown(false, true);
 
-  const snapshotPath = ideState.path;
-  const snapshotContent = ideState.content;
+  const snapshotPath = hasActiveFile ? ideState.path : null;
+  const snapshotContent = hasActiveFile ? ideState.content : null;
   const tStart = performance.now();
 
+  // Immediately focus Studio & open the exact file being updated so the user sees WHERE updates are happening live!
+  let liveTarget = (qArr && qArr[qIdx]) || editOpts.targetFile || "";
+  if (!liveTarget && ideState.files && ideState.files.length) {
+    const qLow = (q || "").toLowerCase();
+    const matched = ideState.files.find((f) => {
+      const p = f.path.toLowerCase();
+      const base = p.split("/").pop();
+      return qLow.includes(p) || (base && base.includes(".") && qLow.includes(base));
+    });
+    if (matched) liveTarget = matched.path;
+  }
+  if (liveTarget) {
+    if (currentUiMode() !== "ide") setUiMode("ide", true, true);
+    if (ideState.repo !== repo || !ideState.files.length) await loadIdeFiles(repo, false);
+    if (ideState.files.some((f) => f.path === liveTarget) && ideState.path !== liveTarget) {
+      await openIdeFile(liveTarget);
+    }
+    const stepTag = qArr ? `File ${qIdx + 1} of ${qArr.length} · ` : "";
+    setLiveEditVisual(repo, liveTarget, `Updating <b>${esc(stepTag)}</b><code>${esc(liveTarget)}</code> — analyzing &amp; generating changes…`, ctrl);
+  } else if (currentUiMode() === "ide" && snapshotPath && !allowClarify) {
+    setLiveEditVisual(repo, snapshotPath, `Updating <code>${esc(snapshotPath)}</code> — analyzing &amp; generating changes…`, ctrl);
+  }
+
   try {
-    if (isMulti) {
-      const res = await fetch(`/api/repos/${encodeURIComponent(repo)}/edit-multi`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: ctrl.signal,
-        body: JSON.stringify({ instruction: q, action: "custom", active_file: snapshotPath || null, max_files: 3 }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.detail || res.statusText);
-      assistantMsg.streaming = false;
-      delete assistantMsg.stage;
-      const edits = data.edits || [];
-      if (!edits.length) {
-        assistantMsg.content = `No code changes were needed across the matched files (${(data.considered_files || []).map((p) => `\`${p}\``).join(", ")}).`;
-      } else {
-        const listMd = edits.map((ed) => `- \`${ed.path}\` (${ed.verified ? "✓ syntax verified" : "⚠ check syntax"})`).join("\n");
-        assistantMsg.content = `Prepared **multi-file inline edits** across **${edits.length} file${edits.length === 1 ? "" : "s"}**:\n\n${listMd}\n\nReview each file tab in the editor and click **Allow & Save Selected** or **Decline**.`;
-        showMultiDiffPreview(repo, edits);
-      }
+    const res = await fetch(`/api/repos/${encodeURIComponent(repo)}/edit-chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: ctrl.signal,
+      body: JSON.stringify({
+        instruction: q,
+        active_file: snapshotPath,
+        active_content: snapshotContent,
+        start_line: hasSel ? ideState.selStart : null,
+        end_line: hasSel ? ideState.selEnd : null,
+        target_file: editOpts.targetFile || null,
+        queue: qArr,
+        queue_index: qIdx,
+        allow_clarify: allowClarify,
+        multi_file: isMulti,
+        session_id: target.id,
+        history,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || res.statusText);
+
+    assistantMsg.streaming = false;
+    delete assistantMsg.stage;
+
+    if (data.needs_clarification) {
+      assistantMsg.content = data.question || "What specific update would you like me to make?";
+      assistantMsg.clarifyOptions = Array.isArray(data.options) ? data.options : [];
+      assistantMsg.orderedFiles = Array.isArray(data.ordered_files) ? data.ordered_files : [];
+      const clarifyMeta = {
+        originalInstruction: q,
+        clarifyKind: data.clarify_kind || "details",
+        targetFile: data.path || editOpts.targetFile || null,
+      };
+      assistantMsg.clarifyMeta = clarifyMeta;
+      target._pendingEditClarify = clarifyMeta;
       assistantMsg.meta = {
-        generator: `${data.generator || "ollama"} (multi-file edit)`,
+        generator: data.generator || "fast_planner",
         retrieval_ms: 0,
         latency_ms: data.latency_ms || Math.round(performance.now() - tStart),
       };
     } else {
-      const res = await fetch(`/api/repos/${encodeURIComponent(repo)}/edit-ai`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: ctrl.signal,
-        body: JSON.stringify({
-          path: snapshotPath,
-          content: snapshotContent,
-          instruction: q,
-          action: "custom",
-          start_line: hasSel ? ideState.selStart : null,
-          end_line: hasSel ? ideState.selEnd : null,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.detail || res.statusText);
-
-      assistantMsg.streaming = false;
-      delete assistantMsg.stage;
-      const ops = computeLineDiff(snapshotContent.replace(/\r\n/g, "\n"), data.new_content.replace(/\r\n/g, "\n"));
+      const filePath = data.path || snapshotPath;
+      const oldContent = (data.old_content !== undefined ? data.old_content : (snapshotContent || "")).replace(/\r\n/g, "\n");
+      const newContent = (data.new_content || "").replace(/\r\n/g, "\n");
+      const ops = computeLineDiff(oldContent, newContent);
       const added = ops.filter((o) => o.type === "add").length;
       const removed = ops.filter((o) => o.type === "del").length;
+      const retQueue = Array.isArray(data.queue) ? data.queue : [filePath];
+      const retIdx = typeof data.queue_index === "number" ? data.queue_index : 0;
+      const retTotal = data.queue_total || retQueue.length;
+      const nextFile = data.next_file || null;
+      const stepPrefix = retTotal > 1 ? `**[File ${retIdx + 1} of ${retTotal}]** ` : "";
 
       if (added === 0 && removed === 0) {
-        assistantMsg.content = `No code changes were needed for \`${snapshotPath}\`.`;
-      } else {
-        const verTag = data.verified ? `✓ ${data.verify_msg || "Syntax verified"}` : `⚠ ${data.verify_msg || "Check syntax"}`;
-        assistantMsg.content = `Proposed inline update for \`${snapshotPath}\` (**+${added} / -${removed}** lines · ${verTag}):\n\n${data.summary || "- Improved code quality."}\n\nReview the highlighted lines in the editor and click **Allow & Save**, **Apply to Editor**, or **Decline**.`;
-        if (ideState.repo !== repo || ideState.path !== snapshotPath) {
-          await openIdeFile(snapshotPath);
+        assistantMsg.content = `${stepPrefix}\`${filePath}\` is already clean for this update (no changes needed).`;
+        if (nextFile) {
+          assistantMsg.editCard = {
+            mode: "single",
+            repo,
+            path: filePath,
+            instruction: q,
+            queue: retQueue,
+            queueIndex: retIdx,
+            queueTotal: retTotal,
+            nextFile,
+            state: "clean",
+          };
         }
-        showDiffPreview(repo, snapshotPath, snapshotContent, data.new_content, data.summary || "", {
+      } else {
+        const isNewFile = Boolean(data.is_new_file);
+        assistantMsg.targetFile = filePath;
+        assistantMsg.content = `${stepPrefix}Prepared ${isNewFile ? "new file" : "update for"} \`${filePath}\`:\n\n${data.summary || "- Applied requested code update."}`;
+        assistantMsg.editCard = {
+          mode: "single",
+          repo,
+          path: filePath,
+          isNewFile,
+          instruction: q,
+          queue: retQueue,
+          queueIndex: retIdx,
+          queueTotal: retTotal,
+          nextFile,
+          oldContent,
+          newContent: data.new_content,
+          summary: data.summary || "",
+          verified: Boolean(data.verified),
+          verifyMsg: data.verify_msg || (data.verified ? "Syntax verified" : "Check syntax"),
+          repairAttempts: data.repair_attempts || 0,
+          added,
+          removed,
+          state: "pending",
+        };
+        if (currentUiMode() !== "ide") setUiMode("ide", true, true);
+        if (ideState.repo !== repo || !ideState.files.length) await loadIdeFiles(repo, false);
+        if (!isNewFile && (ideState.repo !== repo || ideState.path !== filePath)) {
+          await openIdeFile(filePath);
+        }
+        showDiffPreview(repo, filePath, oldContent, data.new_content, data.summary || "", {
           verified: data.verified,
           verifyMsg: data.verify_msg,
           repairAttempts: data.repair_attempts,
         });
+        if (pendingDiff) pendingDiff.isNewFile = isNewFile;
       }
       assistantMsg.meta = {
-        generator: `${data.generator || "ollama"} (inline edit)`,
+        generator: `${data.generator || "ollama"} (${retTotal > 1 ? `file ${retIdx + 1}/${retTotal}` : "code update"})`,
         retrieval_ms: 0,
         latency_ms: data.latency_ms || Math.round(performance.now() - tStart),
       };
@@ -1023,6 +1528,7 @@ async function sendStudioInlineEdit(q, repo) {
       renderThread();
       scrollDown(false);
     }
+    setLiveEditVisual(repo, "", "", null);
     renderSidebar();
     syncComposer();
   }
@@ -1038,17 +1544,53 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") { plusPop.hidden = true; closeGitModal(); }
 });
 
+function triggerFolderPicker() {
+  if (window.parent && window.parent !== window) {
+    window.parent.postMessage({ type: "xyrus-pick-folder" }, "*");
+    return;
+  }
+  $("#folder-input").click();
+}
+
 function openGitModal() {
   plusPop.hidden = true;
   $("#import-msg").innerHTML = "";
+  if ($("#import-src")) $("#import-src").value = "";
   $("#git-modal").hidden = false;
-  setTimeout(() => $("#import-src").focus(), 50);
+  setTimeout(() => $("#import-src")?.focus(), 50);
 }
 function closeGitModal() { $("#git-modal").hidden = true; }
 $("#pick-git").addEventListener("click", openGitModal);
-$("#projects-add").addEventListener("click", () => { showView("chat"); $("#folder-input").click(); });
+$("#projects-add").addEventListener("click", () => { showView("chat"); triggerFolderPicker(); });
 $("#import-cancel").addEventListener("click", closeGitModal);
+$("#import-upload-folder").addEventListener("click", () => { closeGitModal(); triggerFolderPicker(); });
 $("#git-modal").addEventListener("mousedown", (e) => { if (e.target === $("#git-modal")) closeGitModal(); });
+$("#import-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const src = ($("#import-src")?.value || "").trim();
+  if (!src) { triggerFolderPicker(); closeGitModal(); return; }
+  const btn = $("#import-submit");
+  if (btn) btn.disabled = true;
+  $("#import-msg").textContent = "Indexing repository…";
+  try {
+    const rep = await api("/api/repos/import", {
+      method: "POST",
+      body: JSON.stringify({ source: src }),
+    });
+    closeGitModal();
+    const repoName = rep.repo;
+    await refreshAll(repoName);
+    if (repoName) {
+      $("#repo").value = repoName;
+      $("#repo").dispatchEvent(new Event("change"));
+    }
+    toast(`Indexed "${repoName}" (${rep.files_indexed || 0} files).`);
+  } catch (err) {
+    $("#import-msg").textContent = err.message || "Import failed.";
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
 
 /* -------------------------------------------------------------- repos */
 async function refreshStatus(selected) {
@@ -1067,9 +1609,8 @@ async function refreshStatus(selected) {
   const sel = $("#repo");
   const current = selected || chat.repo || sel.value || localStorage.getItem(REPO_KEY) || "";
   if (!status.repos.length) {
-    sel.innerHTML = "<option value=''>Preparing sample project…</option>";
+    sel.innerHTML = "<option value=''>No project indexed — click + to add a folder</option>";
     sel.dataset.sig = "";
-    setTimeout(() => refreshStatus().then(renderEmpty).catch(() => {}), 3000);
   } else {
     const pick = status.repos.includes(current) ? current : (status.repos.find((r) => r !== "sample_repo") || status.repos[0]);
     const html = status.repos.map((r) => `<option value="${esc(r)}" ${r === pick ? "selected" : ""}>${esc(r)}</option>`).join("");
@@ -1171,7 +1712,7 @@ $("#repo-list").addEventListener("click", async (e) => {
 });
 
 /* -------------------------------------------------- folder upload (+) */
-$("#pick-folder").addEventListener("click", () => { plusPop.hidden = true; $("#folder-input").click(); });
+$("#pick-folder").addEventListener("click", () => { plusPop.hidden = true; triggerFolderPicker(); });
 $("#folder-input").addEventListener("change", async (e) => {
   const files = [...e.target.files];
   e.target.value = "";
@@ -1604,12 +2145,16 @@ function indentUnit(lang) {
   return ["javascript", "typescript", "html", "css", "config", "markdown"].includes(lang) ? "  " : "    ";
 }
 
-function setUiMode(mode, skipAutoOpen = false) {
+function setUiMode(mode, skipAutoOpen = false, preserveCurrentChat = false) {
   const isIde = mode === "ide";
   const next = isIde ? "ide" : "chat";
   const prev = currentUiMode();
   const repo = $("#repo").value || localStorage.getItem(REPO_KEY) || "";
-  if (prev !== next) {
+  if (preserveCurrentChat && chat) {
+    chat.mode = next;
+    activeChatByMode[next] = chat;
+    saveChats();
+  } else if (prev !== next) {
     activeChatByMode[prev] = chat;
     const saved = activeChatByMode[next];
     if (saved && saved.repo === repo) {
@@ -1716,20 +2261,24 @@ function renderIdeTree() {
     return;
   }
   const pendingPaths = getPendingAiPaths();
+  const workingPath = ideState.aiEditingPath || "";
   const dirtyBadge = (path) => (isPathDirty(ideState.repo, path) ? `<span class="dirty-dot" title="Unsaved changes"></span>` : "");
-  const aiBadge = (path) => (pendingPaths.has(path) ? `<span class="ai-pill" title="AI suggested update">AI</span>` : "");
+  const aiBadge = (path) => {
+    if (workingPath && path === workingPath) return `<span class="ai-working-pill" title="AI is currently updating this file">Editing…</span>`;
+    return pendingPaths.has(path) ? `<span class="ai-pill" title="AI suggested update">AI</span>` : "";
+  };
 
   if (q) {
     const matches = ideState.files.filter((f) => f.path.toLowerCase().includes(q)).slice(0, 200);
     treeEl.innerHTML = matches.length
-      ? matches.map((f) => `<button type="button" class="tree-file ${f.path === ideState.path ? "active" : ""} ${pendingPaths.has(f.path) ? "ai-pending" : ""}" data-path="${esc(f.path)}" title="${esc(f.path)}"><span class="f-dot ${dotClass(f.language)}"></span><span class="f-name">${esc(f.path)}</span>${aiBadge(f.path)}${dirtyBadge(f.path)}</button>`).join("")
+      ? matches.map((f) => `<button type="button" class="tree-file ${f.path === ideState.path ? "active" : ""} ${f.path === workingPath ? "ai-working" : ""} ${pendingPaths.has(f.path) ? "ai-pending" : ""}" data-path="${esc(f.path)}" title="${esc(f.path)}"><span class="f-dot ${dotClass(f.language)}"></span><span class="f-name">${esc(f.path)}</span>${aiBadge(f.path)}${dirtyBadge(f.path)}</button>`).join("")
       : `<div class="no-chats">No matching files</div>`;
     return;
   }
 
   const root = { dirs: new Map(), files: [], count: 0, secondary: false, hasPending: false };
   for (const f of ideState.files) {
-    const isPend = pendingPaths.has(f.path);
+    const isPend = pendingPaths.has(f.path) || (workingPath && f.path === workingPath);
     const parts = f.path.split("/");
     let cur = root;
     cur.count++;
@@ -1757,7 +2306,7 @@ function renderIdeTree() {
     const files = [...node.files].sort((a, b) => a.path.localeCompare(b.path));
     for (const f of files) {
       const fname = f.path.split("/").pop();
-      html += `<button type="button" class="tree-file ${f.path === ideState.path ? "active" : ""} ${pendingPaths.has(f.path) ? "ai-pending" : ""}" data-path="${esc(f.path)}" title="${esc(f.path)} (${f.lines} lines)"><span class="f-dot ${dotClass(f.language)}"></span><span class="f-name">${esc(fname)}</span>${aiBadge(f.path)}${dirtyBadge(f.path)}</button>`;
+      html += `<button type="button" class="tree-file ${f.path === ideState.path ? "active" : ""} ${f.path === workingPath ? "ai-working" : ""} ${pendingPaths.has(f.path) ? "ai-pending" : ""}" data-path="${esc(f.path)}" title="${esc(f.path)} (${f.lines} lines)"><span class="f-dot ${dotClass(f.language)}"></span><span class="f-name">${esc(fname)}</span>${aiBadge(f.path)}${dirtyBadge(f.path)}</button>`;
     }
     return html;
   }
@@ -2153,7 +2702,10 @@ if ($("#ide-revert-btn")) $("#ide-revert-btn").addEventListener("click", () => {
 });
 
 if ($("#ide-open-folder-btn")) {
-  $("#ide-open-folder-btn").addEventListener("click", () => openGitModal());
+  $("#ide-open-folder-btn").addEventListener("click", () => {
+    if (window.parent && window.parent !== window) triggerFolderPicker();
+    else openGitModal();
+  });
 }
 
 $("#ide-new-file-btn").addEventListener("click", () => {
@@ -2634,7 +3186,12 @@ function closeDiffPanel() {
   renderIdeTree();
 }
 
-$("#ide-diff-discard").addEventListener("click", closeDiffPanel);
+$("#ide-diff-discard").addEventListener("click", () => {
+  if (pendingDiff) {
+    markMatchingChatCards(pendingDiff.repo, pendingDiff.mode === "multi" ? "*" : pendingDiff.path, "declined");
+  }
+  closeDiffPanel();
+});
 
 $("#ide-diff-body").addEventListener("click", (e) => {
   const btn = e.target.closest("[data-diff-act]");
@@ -2647,13 +3204,15 @@ $("#ide-diff-body").addEventListener("click", (e) => {
 
 $("#ide-diff-apply").addEventListener("click", () => {
   if (!pendingDiff) return;
-  const key = draftKey(pendingDiff.repo, pendingDiff.path);
+  const pRepo = pendingDiff.repo, pPath = pendingDiff.path;
+  const key = draftKey(pRepo, pPath);
   if (!aiOriginals.has(key)) {
     aiOriginals.set(key, { content: pendingDiff.oldContent, wasSaved: false });
   }
   syncEditorBuffer(pendingDiff.newContent, true);
   renderIdeTree();
   closeDiffPanel();
+  markMatchingChatCards(pRepo, pPath, "applied");
   syncIdeSelectionUI();
   toast("Applied to editor — press Ctrl+S to save, or Revert to Original in AI Edit", 2800);
 });
@@ -2672,6 +3231,7 @@ $("#ide-diff-apply-save").addEventListener("click", async () => {
       aiMultiOriginals.set(repo, chosen.map((e) => ({ path: e.path, content: e.old_content })));
       chosen.forEach((e) => ideDrafts.delete(draftKey(repo, e.path)));
       closeDiffPanel();
+      markMatchingChatCards(repo, "*", "saved");
       if (ideState.path && chosen.some((e) => e.path === ideState.path)) {
         await openIdeFile(ideState.path);
       }
@@ -2683,15 +3243,35 @@ $("#ide-diff-apply-save").addEventListener("click", async () => {
     }
     return;
   }
-  const key = draftKey(pendingDiff.repo, pendingDiff.path);
+  const pRepo = pendingDiff.repo, pPath = pendingDiff.path, pNew = pendingDiff.newContent, pIsNew = Boolean(pendingDiff.isNewFile);
+  const key = draftKey(pRepo, pPath);
   if (!aiOriginals.has(key)) {
     aiOriginals.set(key, { content: pendingDiff.oldContent, wasSaved: true });
   } else {
     aiOriginals.get(key).wasSaved = true;
   }
-  syncEditorBuffer(pendingDiff.newContent, true);
+  if (pIsNew || ideState.repo !== pRepo || ideState.path !== pPath) {
+    closeDiffPanel();
+    try {
+      await api(`/api/repos/${encodeURIComponent(pRepo)}/file`, {
+        method: "PUT",
+        body: JSON.stringify({ path: pPath, content: pNew }),
+      });
+      ideDrafts.delete(key);
+      await loadIdeFiles(pRepo, false);
+      await openIdeFile(pPath);
+      markMatchingChatCards(pRepo, pPath, "saved");
+      syncIdeSelectionUI();
+      toast(`Saved & indexed ${pPath}`, 2200);
+    } catch (err) {
+      toast("Save failed: " + err.message, 4000);
+    }
+    return;
+  }
+  syncEditorBuffer(pNew, true);
   closeDiffPanel();
   await saveIdeFile();
+  markMatchingChatCards(pRepo, pPath, "saved");
   syncIdeSelectionUI();
 });
 
@@ -2759,7 +3339,7 @@ function detectTargetFileForSnippet(codeSnippet, prevHeadingText, files) {
 async function previewChatCodeInIde(codeSnippet, msg, prevHeadingText = "") {
   const repo = $("#repo").value;
   if (!repo) return;
-  if (!$("#app").classList.contains("ide-mode")) setUiMode("ide", true);
+  if (!$("#app").classList.contains("ide-mode")) setUiMode("ide", true, true);
   if (ideState.repo !== repo || !ideState.files.length) await loadIdeFiles(repo, false);
 
   // Detect the exact file targeted by this code block first!
@@ -2775,24 +3355,35 @@ async function previewChatCodeInIde(codeSnippet, msg, prevHeadingText = "") {
     return;
   }
   let candidateContent = codeSnippet;
+  let verifyInfo = null;
   if (ideState.selStart != null && ideState.selEnd != null && targetPath === ideState.path) {
     const lines = ideState.content.split("\n");
     const merged = [...lines.slice(0, ideState.selStart - 1), ...codeSnippet.split("\n"), ...lines.slice(ideState.selEnd)];
     candidateContent = merged.join("\n");
-  } else if (ideState.content.endsWith("\n") && !candidateContent.endsWith("\n")) {
-    candidateContent += "\n";
+  } else {
+    try {
+      const sp = await api(`/api/repos/${encodeURIComponent(repo)}/splice-snippet`, {
+        method: "POST",
+        body: JSON.stringify({ path: ideState.path, content: ideState.content, snippet: codeSnippet }),
+      });
+      candidateContent = sp.new_content;
+      verifyInfo = { verified: sp.verified, verifyMsg: sp.verify_msg, repairAttempts: 0 };
+    } catch (_) {
+      if (ideState.content.endsWith("\n") && !candidateContent.endsWith("\n")) candidateContent += "\n";
+    }
   }
   showDiffPreview(
     repo,
     ideState.path,
     ideState.content,
     candidateContent,
-    `Previewing update for **${ideState.path}**:`
+    `Previewing update for **${ideState.path}**:`,
+    verifyInfo
   );
 }
 
 async function jumpToIdeFile(path, startLine = null, endLine = null) {
-  if (!$("#app").classList.contains("ide-mode")) setUiMode("ide", true);
+  if (!$("#app").classList.contains("ide-mode")) setUiMode("ide", true, true);
   else showView("chat");
   const repo = $("#repo").value;
   if (ideState.repo !== repo || !ideState.files.length) await loadIdeFiles(repo, false);
@@ -3044,6 +3635,138 @@ $("#theme-btn").addEventListener("click", () => {
   applyTheme(document.documentElement.dataset.theme === "light" ? "dark" : "light");
 });
 
+/* ----------------------------------------- Ctrl+F Codebase Search Modal */
+(function initCodebaseSearch() {
+  const modal = $("#search-modal");
+  const inp = $("#cs-input");
+  const meta = $("#cs-meta");
+  const resBox = $("#cs-results");
+  const caseBtn = $("#cs-case");
+  const regexBtn = $("#cs-regex");
+  const closeBtn = $("#cs-close");
+  const openBtn = $("#code-search-btn");
+  if (!modal || !inp || !resBox) return;
+
+  let caseSens = false;
+  let useRegex = false;
+  let timer = null;
+  let activeIdx = -1;
+  let flatHits = [];
+
+  function openSearch() {
+    const repo = $("#repo").value;
+    if (!repo) { toast("Open or index a project first to search."); return; }
+    modal.hidden = false;
+    inp.focus();
+    inp.select();
+    if (inp.value.trim()) runSearch();
+  }
+
+  function closeSearch() {
+    modal.hidden = true;
+  }
+
+  function highlightMatch(text, s, e) {
+    if (s == null || e == null || e <= s || s < 0) return esc(text);
+    return esc(text.slice(0, s)) + `<mark>${esc(text.slice(s, e))}</mark>` + esc(text.slice(e));
+  }
+
+  function setActive(idx) {
+    const items = resBox.querySelectorAll(".cs-hit");
+    if (!items.length) { activeIdx = -1; return; }
+    activeIdx = ((idx % items.length) + items.length) % items.length;
+    items.forEach((el, i) => el.classList.toggle("active", i === activeIdx));
+    items[activeIdx].scrollIntoView({ block: "nearest" });
+  }
+
+  async function jumpHit(hit) {
+    if (!hit) return;
+    closeSearch();
+    await jumpToIdeFile(hit.path, hit.line, hit.line);
+  }
+
+  async function runSearch() {
+    const repo = $("#repo").value;
+    const q = inp.value.trim();
+    if (!repo || !q) {
+      meta.textContent = "Type to search across all files in the current project.";
+      resBox.innerHTML = "";
+      flatHits = [];
+      activeIdx = -1;
+      return;
+    }
+    meta.textContent = "Searching…";
+    try {
+      const qs = new URLSearchParams({
+        q,
+        case_sensitive: caseSens ? "true" : "false",
+        use_regex: useRegex ? "true" : "false",
+        limit: "120",
+      });
+      const data = await api(`/api/repos/${encodeURIComponent(repo)}/search?${qs.toString()}`);
+      flatHits = [];
+      if (!data.results || !data.results.length) {
+        meta.textContent = `No matches for "${q}" in ${repo}.`;
+        resBox.innerHTML = "";
+        activeIdx = -1;
+        return;
+      }
+      meta.textContent = `${data.total_matches}${data.truncated ? "+" : ""} match${data.total_matches === 1 ? "" : "es"} in ${data.files_matched} file${data.files_matched === 1 ? "" : "s"}`;
+      let html = "";
+      for (const grp of data.results) {
+        html += `<div class="cs-group"><div class="cs-file"><span class="f-dot ${dotClass(grp.language)}"></span><span>${esc(grp.path)}</span><span class="cs-cnt">${grp.matches.length}</span></div>`;
+        for (const m of grp.matches) {
+          const hitIdx = flatHits.length;
+          flatHits.push({ path: grp.path, line: m.line });
+          html += `<button type="button" class="cs-hit" data-hidx="${hitIdx}"><span class="cs-ln">L${m.line}</span><span class="cs-txt">${highlightMatch(m.text, m.match_start, m.match_end)}</span></button>`;
+        }
+        html += `</div>`;
+      }
+      resBox.innerHTML = html;
+      setActive(0);
+    } catch (err) {
+      meta.textContent = err.message || "Search failed.";
+      resBox.innerHTML = "";
+      flatHits = [];
+      activeIdx = -1;
+    }
+  }
+
+  inp.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(runSearch, 140);
+  });
+  inp.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown") { e.preventDefault(); setActive(activeIdx + 1); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); setActive(activeIdx - 1); }
+    else if (e.key === "Enter" && activeIdx >= 0 && flatHits[activeIdx]) {
+      e.preventDefault();
+      jumpHit(flatHits[activeIdx]);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      closeSearch();
+    }
+  });
+  caseBtn.addEventListener("click", () => { caseSens = !caseSens; caseBtn.classList.toggle("active", caseSens); runSearch(); inp.focus(); });
+  regexBtn.addEventListener("click", () => { useRegex = !useRegex; regexBtn.classList.toggle("active", useRegex); runSearch(); inp.focus(); });
+  closeBtn.addEventListener("click", closeSearch);
+  if (openBtn) openBtn.addEventListener("click", openSearch);
+  modal.addEventListener("mousedown", (e) => { if (e.target === modal) closeSearch(); });
+  resBox.addEventListener("click", (e) => {
+    const btn = e.target.closest(".cs-hit");
+    if (btn) jumpHit(flatHits[+btn.dataset.hidx]);
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "f") {
+      e.preventDefault();
+      openSearch();
+    } else if (e.key === "Escape" && !modal.hidden) {
+      closeSearch();
+    }
+  });
+})();
+
 /* --------------------------------------------------------------- init */
 applyTheme(localStorage.getItem(THEME_KEY) || "dark");
 const _urlRepo = new URLSearchParams(window.location.search).get("repo") || "";
@@ -3055,3 +3778,13 @@ syncComposer();
 if (localStorage.getItem(UI_MODE_KEY) === "ide") setUiMode("ide");
 refreshAll(_urlRepo || undefined).catch(() => toast("Could not reach the server."));
 setInterval(() => refreshStatus().catch(() => {}), 20000);
+window.addEventListener("message", async (e) => {
+  if (e.data && e.data.type === "xyrus-repo-indexed" && e.data.repo) {
+    const repoName = e.data.repo;
+    localStorage.setItem(REPO_KEY, repoName);
+    await refreshAll(repoName);
+    $("#repo").value = repoName;
+    $("#repo").dispatchEvent(new Event("change"));
+    toast(`Switched to "${repoName}".`, 2200);
+  }
+});

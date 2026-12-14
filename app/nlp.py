@@ -109,19 +109,24 @@ def extract_entities(
 
 
 _CODE_EDIT_RE = re.compile(
-    r"\b(?:edit|modify|update|change|patch|rewrite|alter|insert|append|add|remove|delete|replace|fix)\b"
-    r"[^.!?\n]{0,60}\b(?:in\s+|to\s+|from\s+|for\s+|this\s+|the\s+|my\s+)?(?:file|code|function|method|class|line|lines|component|endpoint|route|script|module|html|css|js|ts|py)\b"
-    r"|^\s*(?:edit|modify|update|change|rewrite|patch|fix)\s+[A-Za-z0-9_./\\-]+\.[A-Za-z0-9]+",
+    r"\b(?:edit|modify|update|change|patch|rewrite|alter|insert|append|add|remove|delete|replace|fix|implement|refactor|optimize|optimise|convert|transform)\b"
+    r"[^.!?\n]{0,70}\b(?:in\s+|to\s+|from\s+|for\s+|into\s+|this\s+|the\s+|my\s+|our\s+)?(?:file|code|codebase|project|app|program|function|method|class|line|lines|component|endpoint|route|script|module|ui|page|html|css|js|ts|py)\b"
+    r"|\b(?:make|build|create|turn)\s+(?:a\s+|an\s+|this\s+|it\s+|the\s+\w+\s+)*(?:into\s+|from\s+(?:it|this)\b|[A-Za-z0-9_\-\s]{2,40}\s+(?:in|inside|from|using)\s+(?:it|this|my\s+code|the\s+code|[A-Za-z0-9_./\\-]+\.[A-Za-z0-9]+))"
+    r"|^\s*(?:please\s+|can\s+you\s+|could\s+you\s+|i\s+want\s+(?:you\s+)?to\s+)?(?:edit|modify|update|change|rewrite|patch|fix|refactor)\s+(?:my\s+|the\s+|this\s+|our\s+)?(?:[A-Za-z0-9_./\\-]+\.[A-Za-z0-9]+|code\b|file\b|script\b|app\b|program\b)",
     re.I,
 )
 
 
 def is_code_edit_query(question: str, files: List[str], symbols: List[str]) -> bool:
     """Return True when the user's intent is to directly edit/modify source code."""
-    q = question or ""
+    q = (question or "").strip()
+    if not q:
+        return False
+    if re.match(r"^\s*(?:what\s+(?:is|are|does|do)|how\s+(?:does|do|is|are)\s+(?:this|the|it)\s+work|why\s+(?:does|do|is)|where\s+(?:is|are)|explain\b|summarize\b|summarise\b|walk\s*(?:me\s+)?through\b)", q, re.I):
+        return False
     if _CODE_EDIT_RE.search(q):
         return True
-    if (files or symbols) and re.search(r"\b(edit|modify|update|change|add|remove|replace|fix|refactor)\b", q, re.I):
+    if (files or symbols) and re.search(r"\b(edit|modify|update|change|add|remove|replace|fix|refactor|implement|make|build|create|convert)\b", q, re.I):
         return True
     return False
 

@@ -225,6 +225,9 @@ BM25 = finds flashcards by exact words
 
   
 ms-marco reranker = picks the best 6 flashcards
-
+cross encoder
+repo map
   
 qwen2.5-coder:3b = reads those 6 flashcards and explains them to you
+
+→ FAISS + BM25 → RRF → cross-encoder reranker →→ route_query picks overview route → repo_map (file tree + imports + symbols + README/config excerpts) → Qwen
