@@ -1192,6 +1192,7 @@ async function getLiveAppHtml(port, repoName = "") {
   const baseStr = baseUri.toString().replace(/\/+$/, "");
   const qs = new URLSearchParams();
   if (repoName) qs.set("repo", repoName);
+  qs.set("ui", "ide");
   qs.set("_v", String(Date.now()));
   const iframeUrl = `${baseStr}/?${qs.toString()}`;
 

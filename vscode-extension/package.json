@@ -2,7 +2,7 @@
   "name": "xyrus-ai-studio",
   "displayName": "Xyrus AI Studio",
   "description": "100% local, private AI codebase RAG assistant, editable Studio, inline single & multi-file diffs with auto syntax verification, Talk Mode, and live CPU/RAM/GPU telemetry powered by Ollama.",
-  "version": "1.0.9",
+  "version": "1.0.10",
   "publisher": "REFATHHOSSAIN",
   "icon": "media/icon.png",
   "license": "MIT",

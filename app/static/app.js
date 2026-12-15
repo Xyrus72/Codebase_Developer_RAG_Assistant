@@ -3769,13 +3769,18 @@ $("#theme-btn").addEventListener("click", () => {
 
 /* --------------------------------------------------------------- init */
 applyTheme(localStorage.getItem(THEME_KEY) || "dark");
-const _urlRepo = new URLSearchParams(window.location.search).get("repo") || "";
+const _urlParams = new URLSearchParams(window.location.search);
+const _urlRepo = _urlParams.get("repo") || "";
+const _urlUi = _urlParams.get("ui") || "";
 if (_urlRepo) localStorage.setItem(REPO_KEY, _urlRepo);
 loadChats();
 chat.repo = _urlRepo || localStorage.getItem(REPO_KEY) || "";
 renderAll();
 syncComposer();
-if (localStorage.getItem(UI_MODE_KEY) === "ide") setUiMode("ide");
+const _inVsCodeInit = window.parent && window.parent !== window;
+if (_urlUi === "ide" || localStorage.getItem(UI_MODE_KEY) === "ide" || (_inVsCodeInit && !localStorage.getItem(UI_MODE_KEY))) {
+  setUiMode("ide");
+}
 refreshAll(_urlRepo || undefined).catch(() => toast("Could not reach the server."));
 setInterval(() => refreshStatus().catch(() => {}), 20000);
 window.addEventListener("message", async (e) => {
